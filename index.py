@@ -38,7 +38,7 @@ import jwt
 import requests
 from werkzeug.security import generate_password_hash, check_password_hash
 from docx import Document
-from docx.shared import Inches, Pt, RGBColor, Cm
+from docx.shared import Inches, Pt, RGBColor, Cm, Emu
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ROW_HEIGHT_RULE
 from docx.oxml import OxmlElement
@@ -92,6 +92,12 @@ CREATE TABLE IF NOT EXISTS logos (
 CREATE TABLE IF NOT EXISTS brouillons (
     user_id INTEGER PRIMARY KEY,
     data TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS fonds_page (
+    template_id TEXT PRIMARY KEY,
+    header_b64 TEXT,
+    footer_b64 TEXT,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS demandes_materiel (
@@ -182,6 +188,14 @@ _POSTGRES_SCHEMA_STATEMENTS = [
     CREATE TABLE IF NOT EXISTS brouillons (
         user_id INTEGER PRIMARY KEY,
         data TEXT NOT NULL DEFAULT '{}',
+        updated_at TIMESTAMPTZ DEFAULT now()
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS fonds_page (
+        template_id TEXT PRIMARY KEY,
+        header_b64 TEXT,
+        footer_b64 TEXT,
         updated_at TIMESTAMPTZ DEFAULT now()
     );
     """,
@@ -1535,6 +1549,119 @@ def slugify(text):
     return text or "fichier"
 
 
+# ----------------------------------------------------------------------
+#  Fonds de page personnalisables (menu admin) : en-tête et pied de page
+#  (images pleine largeur) par type de rapport. Sans fond personnalisé,
+#  c'est le fond Mounier du modèle Word qui s'applique.
+# ----------------------------------------------------------------------
+FOND_MAX_BYTES = 6 * 1024 * 1024
+
+
+def get_custom_fond(template_id):
+    """Renvoie {"header": bytes|None, "footer": bytes|None} (JPEG) pour ce type de rapport."""
+    out = {"header": None, "footer": None}
+    try:
+        row = db_fetchone("SELECT header_b64, footer_b64 FROM fonds_page WHERE template_id = %s", (template_id,))
+    except Exception as e:
+        print(f"Avertissement : lecture du fond de page ignorée ({e})")
+        return out
+    if row:
+        for part in ("header", "footer"):
+            b64 = row.get(f"{part}_b64")
+            if b64:
+                try:
+                    out[part] = base64.b64decode(b64)
+                except Exception:
+                    pass
+    return out
+
+
+def _normalize_fond_image(raw):
+    """Image envoyée → JPEG RGB, largeur ≤ 2000 px (aplatit la transparence sur fond blanc)."""
+    with Image.open(io.BytesIO(raw)) as im:
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (255, 255, 255))
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        if im.width > 2000:
+            im = im.resize((2000, max(1, round(im.height * 2000 / im.width))), Image.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=88, optimize=True)
+        return out.getvalue(), im.size
+
+
+def apply_custom_fond(doc, fond, footer_title):
+    """Remplace l'en-tête et/ou le pied de page du modèle Word par les images du fond personnalisé."""
+    page_w_emu = 7560000   # 21 cm
+    for section in doc.sections:
+        if fond.get("header"):
+            try:
+                hdr_el = section.header._element
+                blips = hdr_el.findall(".//" + qn("a:blip"))
+                if blips:
+                    rid = blips[0].get(qn("r:embed"))
+                    part = section.header.part.related_parts[rid]
+                    part._blob = fond["header"]
+                    with Image.open(io.BytesIO(fond["header"])) as im:
+                        w, h = im.size
+                    cy = int(page_w_emu * h / w)
+                    for ext in hdr_el.iter("{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent",
+                                           "{http://schemas.openxmlformats.org/drawingml/2006/main}ext"):
+                        if ext.get("cx"):
+                            ext.set("cx", str(page_w_emu))
+                            ext.set("cy", str(cy))
+                    need = int(cy / 635) + 170          # EMU → twips (+ marge)
+                    if section.top_margin is None or section.top_margin.twips < need:
+                        from docx.shared import Twips
+                        section.top_margin = Twips(need)
+            except Exception as e:
+                print(f"Avertissement : en-tête personnalisé ignoré ({e})")
+        if fond.get("footer"):
+            try:
+                ft = section.footer
+                for child in list(ft._element):
+                    ft._element.remove(child)
+                p = ft.add_paragraph()
+                from docx.shared import Twips
+                p.paragraph_format.tab_stops.add_tab_stop(Cm(17.5), alignment=2)  # 2 = droite
+                r = p.add_run(footer_title or "")
+                r.font.size = Pt(8)
+                p.add_run("\t").font.size = Pt(8)
+
+                def fld(instr):
+                    rr = p.add_run()
+                    rr.font.size = Pt(8)
+                    for typ, txt in (("begin", None), (None, instr), ("separate", None), (None, "1"), ("end", None)):
+                        if typ:
+                            fc = OxmlElement("w:fldChar")
+                            fc.set(qn("w:fldCharType"), typ)
+                            rr._r.append(fc)
+                        elif txt == instr:
+                            it = OxmlElement("w:instrText")
+                            it.set(qn("xml:space"), "preserve")
+                            it.text = f" {instr} "
+                            rr._r.append(it)
+                        else:
+                            t = OxmlElement("w:t")
+                            t.text = txt
+                            rr._r.append(t)
+                rp = p.add_run("Page "); rp.font.size = Pt(8)
+                fld("PAGE")
+                rs = p.add_run(" / "); rs.font.size = Pt(8)
+                fld("NUMPAGES")
+                p2 = ft.add_paragraph()
+                p2.paragraph_format.left_indent = -section.left_margin
+                p2.paragraph_format.space_before = Pt(0)
+                p2.paragraph_format.space_after = Pt(0)
+                p2.add_run().add_picture(io.BytesIO(fond["footer"]), width=Emu(page_w_emu))
+            except Exception as e:
+                print(f"Avertissement : pied de page personnalisé ignoré ({e})")
+
+
 def apply_dynamic_footer(doc, title_text):
     """
     Personnalise le pied de page du modèle pour ce rapport précis :
@@ -1822,6 +1949,9 @@ def build_report_docx(payload, photos, logo_bytes=None):
             footer_title = " - ".join(part for part in footer_title_parts if part)
         if footer_title:
             apply_dynamic_footer(doc, footer_title)
+        _fond = get_custom_fond(payload.get("template") or DEFAULT_TEMPLATE_ID)
+        if _fond["header"] or _fond["footer"]:
+            apply_custom_fond(doc, _fond, footer_title)
         force_update_fields_on_open(doc)
 
         if logo_bytes:
@@ -2091,10 +2221,23 @@ def build_report_pdf(payload, photos, logo_bytes=None):
 
     PAGE_W, PAGE_H = A4
     from reportlab.lib.utils import ImageReader
-    letterhead = _pdf_letterhead_images()
+    letterhead = list(_pdf_letterhead_images())
+    _fond = get_custom_fond(payload.get("template") or DEFAULT_TEMPLATE_ID)
+    for _i, _part in enumerate(("header", "footer")):
+        if _fond[_part]:
+            letterhead[_i] = _fond[_part]
+
+    def _ratio(raw, default):
+        try:
+            with Image.open(io.BytesIO(raw)) as _im:
+                return _im.height / _im.width
+        except Exception:
+            return default
+    HEADER_H = PAGE_W * _ratio(letterhead[0], 389.0 / 1821.0) if letterhead[0] else 0
+    FOOTER_H = PAGE_W * _ratio(letterhead[1], 236.0 / 1654.0) if letterhead[1] else 1.5 * cm
     MARGIN = 2 * cm
-    BOTTOM_MARGIN = 4.0 * cm   # place du pied de page Mounier
-    TOP_MARGIN = 4.8 * cm      # place de l'en-tête Mounier
+    BOTTOM_MARGIN = FOOTER_H + 1.0 * cm   # place du pied de page
+    TOP_MARGIN = HEADER_H + 0.3 * cm      # place de l'en-tête
     USABLE_W = PAGE_W - 2 * MARGIN
 
     styles = getSampleStyleSheet()
@@ -2155,18 +2298,17 @@ def build_report_pdf(payload, photos, logo_bytes=None):
             # Fond de page Mounier (identique au modèle Word)
             if letterhead[0]:
                 try:
-                    self.drawImage(ImageReader(io.BytesIO(letterhead[0])), 0, PAGE_H - 4.49 * cm,
-                                   width=PAGE_W, height=4.49 * cm)
+                    self.drawImage(ImageReader(io.BytesIO(letterhead[0])), 0, PAGE_H - HEADER_H,
+                                   width=PAGE_W, height=HEADER_H)
                 except Exception:
                     pass
             if letterhead[1]:
                 try:
-                    fh = PAGE_W * 236.0 / 1654.0
                     self.drawImage(ImageReader(io.BytesIO(letterhead[1])), 0, 0,
-                                   width=PAGE_W, height=fh)
+                                   width=PAGE_W, height=FOOTER_H)
                 except Exception:
                     pass
-            fy = 3.25 * cm
+            fy = FOOTER_H + 0.25 * cm
             self.setStrokeColor(colors.black)
             self.setLineWidth(0.5)
             self.line(MARGIN, fy, PAGE_W - 1 * cm, fy)
@@ -3269,6 +3411,82 @@ def admin_delete_user(user_id):
     if not owner:
         return jsonify({"error": "Utilisateur introuvable."}), 404
     db_execute("DELETE FROM users WHERE id = %s", (user_id,))
+    return jsonify({"ok": True})
+
+
+# ----------------------------------------------------------------------
+#  Admin : fonds de page (en-tête / pied de page) par type de rapport
+# ----------------------------------------------------------------------
+@app.get("/api/admin/fonds")
+@admin_required
+def admin_list_fonds():
+    rows = {r["template_id"]: r for r in db_fetchall(
+        "SELECT template_id, header_b64, footer_b64, updated_at FROM fonds_page")}
+    out = []
+    for tid, tpl in REPORT_TEMPLATES.items():
+        r = rows.get(tid) or {}
+        out.append({"template_id": tid, "label": tpl["label"],
+                    "header": bool(r.get("header_b64")), "footer": bool(r.get("footer_b64")),
+                    "updated_at": str(r.get("updated_at") or "")})
+    return jsonify(out)
+
+
+@app.get("/api/admin/fonds/<template_id>/<part>")
+@admin_required
+def admin_get_fond_image(template_id, part):
+    """Image du fond (personnalisé s'il existe, sinon le fond Mounier par défaut), pour l'aperçu."""
+    if template_id not in REPORT_TEMPLATES or part not in ("header", "footer"):
+        return jsonify({"error": "Introuvable."}), 404
+    custom = get_custom_fond(template_id)[part]
+    if custom:
+        return Response(custom, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    header, footer = _pdf_letterhead_images()
+    if part == "header":
+        return Response(header or b"", mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+    return Response(footer, mimetype="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.put("/api/admin/fonds/<template_id>")
+@admin_required
+def admin_set_fond(template_id):
+    if template_id not in REPORT_TEMPLATES:
+        return jsonify({"error": "Type de rapport inconnu."}), 404
+    new = {}
+    for part in ("header", "footer"):
+        f = request.files.get(part)
+        if not f:
+            continue
+        raw = f.read()
+        if not raw:
+            continue
+        if len(raw) > FOND_MAX_BYTES:
+            return jsonify({"error": "Image trop volumineuse (6 Mo maximum)."}), 413
+        try:
+            jpeg, _ = _normalize_fond_image(raw)
+        except Exception:
+            return jsonify({"error": "Fichier image illisible (PNG, JPEG ou WebP attendu)."}), 400
+        new[part] = base64.b64encode(jpeg).decode("ascii")
+    if not new:
+        return jsonify({"error": "Aucune image reçue."}), 400
+    if db_fetchone("SELECT template_id FROM fonds_page WHERE template_id = %s", (template_id,)):
+        for part, b64 in new.items():
+            db_execute(f"UPDATE fonds_page SET {part}_b64 = %s, updated_at = CURRENT_TIMESTAMP WHERE template_id = %s",
+                       (b64, template_id))
+    else:
+        db_execute("INSERT INTO fonds_page (template_id, header_b64, footer_b64) VALUES (%s, %s, %s)",
+                   (template_id, new.get("header"), new.get("footer")))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/admin/fonds/<template_id>")
+@admin_required
+def admin_reset_fond(template_id):
+    """Rétablit le fond par défaut (Mounier) : ?part=header|footer, sinon les deux."""
+    part = request.args.get("part")
+    if part in ("header", "footer"):
+        db_execute(f"UPDATE fonds_page SET {part}_b64 = NULL WHERE template_id = %s", (template_id,))
+    else:
+        db_execute("DELETE FROM fonds_page WHERE template_id = %s", (template_id,))
     return jsonify({"ok": True})
 
 

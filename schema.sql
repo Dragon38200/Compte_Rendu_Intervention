@@ -101,3 +101,11 @@ CREATE TABLE IF NOT EXISTS brouillons (
     data TEXT NOT NULL DEFAULT '{}',
     updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Fonds de page personnalisés (en-tête / pied de page, JPEG en base64) par type de rapport
+CREATE TABLE IF NOT EXISTS fonds_page (
+    template_id TEXT PRIMARY KEY,
+    header_b64 TEXT,
+    footer_b64 TEXT,
+    updated_at TIMESTAMPTZ DEFAULT now()
+);

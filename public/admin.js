@@ -12,7 +12,7 @@
   async function api(path, options = {}) {
     const resp = await fetch(path, {
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
+      headers: options.body instanceof FormData ? {} : { "Content-Type": "application/json" },
       ...options,
     });
     let data = null;
@@ -210,6 +210,56 @@
     });
   }
 
+  // --- Fonds de page ---
+  const fondsGrid = document.getElementById("fonds-grid");
+  function renderFonds(fonds) {
+    const stamp = Date.now();
+    fondsGrid.innerHTML = "";
+    fonds.forEach((f) => {
+      const card = document.createElement("div");
+      card.className = "fond-card";
+      const custom = f.header || f.footer;
+      const part = (key, label) => `
+        <div class="fond-part">
+          <div class="lbl">${label} — ${f[key] ? "personnalisé" : "Mounier (défaut)"}</div>
+          <img src="/api/admin/fonds/${f.template_id}/${key}?t=${stamp}" alt="${label}" loading="lazy">
+          <div class="acts">
+            <label class="btn btn-ghost btn-sm" style="cursor:pointer">Importer…
+              <input type="file" accept="image/*" hidden data-fond-file="${f.template_id}|${key}">
+            </label>
+            ${f[key] ? `<button class="btn btn-danger-ghost btn-sm" data-fond-reset="${f.template_id}|${key}">Rétablir</button>` : ""}
+          </div>
+        </div>`;
+      card.innerHTML = `<h4>${esc(f.label)}</h4>
+        <div class="fond-badge${custom ? " custom" : ""}">${custom ? "Fond personnalisé" : "Fond Mounier par défaut"}</div>
+        ${part("header", "En-tête")}${part("footer", "Pied de page")}`;
+      fondsGrid.appendChild(card);
+    });
+    fondsGrid.querySelectorAll("input[data-fond-file]").forEach((inp) => {
+      inp.addEventListener("change", async () => {
+        const [tid, key] = inp.getAttribute("data-fond-file").split("|");
+        if (!inp.files[0]) return;
+        const fd = new FormData();
+        fd.append(key, inp.files[0]);
+        try {
+          await api(`/api/admin/fonds/${tid}`, { method: "PUT", body: fd });
+          await loadFonds();
+        } catch (e) { window.alert(e.message || "Erreur lors de l'import."); }
+      });
+    });
+    fondsGrid.querySelectorAll("button[data-fond-reset]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const [tid, key] = btn.getAttribute("data-fond-reset").split("|");
+        if (!window.confirm("Rétablir le fond Mounier par défaut ?")) return;
+        try {
+          await api(`/api/admin/fonds/${tid}?part=${key}`, { method: "DELETE" });
+          await loadFonds();
+        } catch (e) { window.alert(e.message || "Erreur."); }
+      });
+    });
+  }
+  async function loadFonds() { renderFonds(await api("/api/admin/fonds")); }
+
   async function loadDashboard() {
     const [stats, users] = await Promise.all([
       api("/api/admin/stats"),
@@ -217,6 +267,7 @@
     ]);
     renderStats(stats);
     renderUsers(users);
+    loadFonds().catch(() => {});
   }
 
   async function init() {

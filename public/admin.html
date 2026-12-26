@@ -41,6 +41,15 @@
     background: var(--panel); color: var(--text); font-size: 13px; min-width: 0;
   }
   .user-form input { flex: 1 1 180px; }
+  .fond-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 30px; }
+  .fond-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .fond-card h4 { margin: 0 0 4px; font-size: 13.5px; }
+  .fond-badge { font-size: 11px; color: var(--text-muted); margin-bottom: 10px; }
+  .fond-badge.custom { color: var(--accent); }
+  .fond-part { margin-bottom: 10px; }
+  .fond-part .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); margin-bottom: 4px; }
+  .fond-part img { width: 100%; display: block; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+  .fond-part .acts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
   .um-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
   .um-back.hidden { display: none; }
   .um-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; width: 100%; max-width: 380px; }
@@ -194,6 +203,13 @@
       </table>
     </div>
   </div>
+
+  <h2 class="admin-section-title" style="margin-top:30px">Fonds de page (en-tête / pied de page)</h2>
+  <p style="color:var(--text-muted);font-size:12.5px;margin:0 0 12px">
+    Par défaut, tous les rapports utilisent le fond Mounier. Importez une image (PNG ou JPEG, pleine largeur A4) pour personnaliser
+    l'en-tête et/ou le pied de page d'un type de rapport (Word et PDF). « Rétablir » ramène le fond Mounier.
+  </p>
+  <div id="fonds-grid" class="fond-grid"></div>
 
   <div id="um-back" class="um-back hidden">
     <div class="um-card">
