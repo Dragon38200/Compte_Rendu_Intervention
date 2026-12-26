@@ -89,6 +89,11 @@ CREATE TABLE IF NOT EXISTS logos (
     nom TEXT NOT NULL,
     url TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS brouillons (
+    user_id INTEGER PRIMARY KEY,
+    data TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS demandes_materiel (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_by INTEGER,
@@ -171,6 +176,13 @@ _POSTGRES_SCHEMA_STATEMENTS = [
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         nom TEXT NOT NULL,
         url TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS brouillons (
+        user_id INTEGER PRIMARY KEY,
+        data TEXT NOT NULL DEFAULT '{}',
+        updated_at TIMESTAMPTZ DEFAULT now()
     );
     """,
     """
@@ -584,6 +596,12 @@ def blob_read_local(key: str):
 # ======================================================================
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY")
 EMAIL_FROM = os.environ.get("EMAIL_FROM", "rapports@mouniersas.fr")
+
+# User-Agent envoyé à OpenStreetMap (géocodage + tuiles de carte). Sa politique d'usage demande un
+# contact : il n'est volontairement PAS codé en dur ici. Pour l'ajouter, définir la variable
+# d'environnement OSM_CONTACT (email ou URL) dans Vercel.
+_OSM_CONTACT = (os.environ.get("OSM_CONTACT") or "").strip()
+OSM_USER_AGENT = "RapportPro/1.0" + (f" (contact: {_OSM_CONTACT})" if _OSM_CONTACT else "")
 EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "Mounier SAS — Rapports d'intervention")
 
 
@@ -1604,7 +1622,7 @@ def geocode_address(adresse):
         resp = requests.get(
             "https://nominatim.openstreetmap.org/search",
             params={"q": adresse, "format": "json", "limit": 1},
-            headers={"User-Agent": "RapportProMounierSAS/1.0 (contact: remi.grebert@gmail.com)"},
+            headers={"User-Agent": OSM_USER_AGENT},
             timeout=8,
         )
         resp.raise_for_status()
@@ -1654,7 +1672,7 @@ def build_static_map_image(adresse, width=700, height=420, zoom=16):
         mosaic_h = (tile_y1 - tile_y0 + 1) * 256
         mosaic = Image.new("RGB", (mosaic_w, mosaic_h), (226, 232, 240))
 
-        headers = {"User-Agent": "RapportProMounierSAS/1.0 (contact: remi.grebert@gmail.com)"}
+        headers = {"User-Agent": OSM_USER_AGENT}
         for tx in range(tile_x0, tile_x1 + 1):
             for ty in range(tile_y0, tile_y1 + 1):
                 tx_wrapped = tx % n
@@ -2675,6 +2693,86 @@ def delete_rapport(rapport_id):
         return jsonify({"error": "Rapport introuvable."}), 404
     db_execute("DELETE FROM rapports WHERE id = %s", (rapport_id,))
     return jsonify({"ok": True})
+
+
+# ======================================================================
+#  Brouillon du rapport en cours (un par technicien) : repris plus tard,
+#  même après fermeture du navigateur ou depuis un autre appareil.
+# ======================================================================
+DRAFT_MAX_BYTES = 1_500_000       # JSON du brouillon (les photos sont envoyées à part, vers Blob)
+DRAFT_PHOTO_MAX_BYTES = int(4.3 * 1024 * 1024)
+
+
+@app.get("/api/draft")
+@login_required
+def get_draft():
+    row = db_fetchone("SELECT data, updated_at FROM brouillons WHERE user_id = %s", (g.user_id,))
+    if not row:
+        return jsonify({"draft": None})
+    try:
+        draft = json.loads(row.get("data") or "null")
+    except ValueError:
+        draft = None
+    return jsonify({"draft": draft, "updated_at": str(row.get("updated_at") or "")})
+
+
+@app.put("/api/draft")
+@login_required
+def put_draft():
+    raw = request.get_data(cache=True) or b""
+    if len(raw) > DRAFT_MAX_BYTES:
+        return jsonify({"error": "Brouillon trop volumineux."}), 413
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("draft"), dict):
+        return jsonify({"error": "Brouillon invalide."}), 400
+    data = json.dumps(body["draft"], ensure_ascii=False)
+    db_execute(
+        "INSERT INTO brouillons (user_id, data, updated_at) VALUES (%s, %s, CURRENT_TIMESTAMP) "
+        "ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = CURRENT_TIMESTAMP",
+        (g.user_id, data))
+    row = db_fetchone("SELECT updated_at FROM brouillons WHERE user_id = %s", (g.user_id,))
+    return jsonify({"ok": True, "updated_at": str((row or {}).get("updated_at") or "")})
+
+
+@app.delete("/api/draft")
+@login_required
+def delete_draft():
+    db_execute("DELETE FROM brouillons WHERE user_id = %s", (g.user_id,))
+    return jsonify({"ok": True})
+
+
+@app.post("/api/draft/photo")
+@login_required
+def upload_draft_photo():
+    """Photo (ou logo) du brouillon : envoyée vers Blob pour survivre à la fermeture de la page."""
+    file = request.files.get("fichier")
+    if not file:
+        return jsonify({"error": "Aucun fichier reçu."}), 400
+    data = file.read()
+    if not data or len(data) > DRAFT_PHOTO_MAX_BYTES:
+        return jsonify({"error": "Image vide ou trop volumineuse."}), 413
+    ctype = (file.mimetype or "").lower()
+    if ctype not in ("image/jpeg", "image/png", "image/webp", "image/gif"):
+        return jsonify({"error": "Seules les images sont acceptées dans le brouillon."}), 400
+    try:
+        url = blob_upload_bytes(data, file.filename or "photo.jpg", ctype)
+    except Exception as e:
+        print(f"Échec de l'envoi de la photo du brouillon : {e}")
+        return jsonify({"error": f"Photo non enregistrée : {e}"}), 502
+    return jsonify({"url": url, "taille": len(data)}), 201
+
+
+@app.get("/api/rapports/stats")
+@login_required
+def rapports_stats():
+    """Mémoire occupée par les rapports générés (partagés entre tous les comptes)."""
+    row = db_fetchone("SELECT COUNT(*) AS n, COALESCE(SUM(taille_octets), 0) AS total FROM rapports") or {}
+    quota_mb = os.environ.get("STORAGE_QUOTA_MB")
+    try:
+        quota = int(float(quota_mb) * 1024 * 1024) if quota_mb else None
+    except ValueError:
+        quota = None
+    return jsonify({"count": int(row.get("n") or 0), "total_bytes": int(row.get("total") or 0), "quota_bytes": quota})
 
 
 @app.get("/local-blob/<key>")

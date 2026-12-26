@@ -86,6 +86,7 @@
     </div>
     <div class="topbar-right">
       <button type="button" class="btn btn-ghost btn-sm" id="btnMesRapports">📂 Tous les rapports</button>
+      <span id="draftIndicator" class="draft-indicator" title="Votre rapport en cours est enregistré automatiquement"></span>
       <span id="userEmail" class="user-email"></span>
       <button id="btnLogout" class="btn btn-ghost btn-sm">Déconnexion</button>
     </div>
@@ -569,6 +570,7 @@
   <div class="modal-header"><h3>Tous les rapports</h3><button class="modal-close" data-close>✕</button></div>
   <div class="modal-body">
     <p class="modal-hint">Chaque rapport Word généré est automatiquement enregistré ici — pratique pour le retrouver sans avoir à le regénérer.</p>
+    <div class="storage-summary" id="rapportsStorage"></div>
     <div class="modal-list modal-list-full" id="rapportsList"></div>
   </div>
 </div>

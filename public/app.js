@@ -119,6 +119,7 @@ document.getElementById("formRegister").addEventListener("submit", async (e) => 
 });
 
 document.getElementById("btnLogout").addEventListener("click", async () => {
+  try { await draftTick(); } catch (_) {}   // dernière sauvegarde du brouillon avant de quitter
   await api("/api/auth/logout", { method: "POST" });
   location.reload();
 });
@@ -144,6 +145,8 @@ async function enterApp(user) {
   authScreen.classList.add("hidden");
   appScreen.classList.remove("hidden");
   await initApp();
+  await restoreDraft();
+  startDraftAutosave();
 }
 
 (async function bootstrap() {
@@ -539,6 +542,24 @@ function getArmoirePayload() {
     reglementaire: document.getElementById("aReglementaire").checked,
     sections,
   };
+}
+
+// Réapplique un état d'armoire sauvegardé (brouillon) : champs d'en-tête, OK/NOK/NC et commentaires.
+function setArmoirePayload(ar) {
+  if (!ar) return;
+  const set = (id, v) => { document.getElementById(id).value = v || ""; };
+  set("aAffaire", ar.affaire); set("aIdentification", ar.identification); set("aPlan", ar.plan);
+  set("aIndice", ar.indice); set("aCableur", ar.cableur); set("aControleur", ar.controleur);
+  document.getElementById("aReglementaire").checked = ar.reglementaire !== false;
+  (ar.sections || []).forEach(sec => (sec.items || []).forEach(it => {
+    const row = document.querySelector(`.armoire-item[data-item-id="${it.id}"]`);
+    if (!row) return;
+    const c = row.querySelector(".armoire-comment"); if (c) c.value = it.comment || "";
+    row.querySelectorAll(".seg-btn").forEach(b => b.classList.toggle("active", !!it.value && b.dataset.value === it.value));
+    row.classList.toggle("has-nok", it.value === "NOK");
+  }));
+  ARMOIRE_CHECKLIST.forEach(section => updateArmoireSectionCount(section.id));
+  updateArmoireNotation();
 }
 
 function resetArmoireChecklist() {
@@ -1233,6 +1254,10 @@ async function buildGenerateFormData() {
   const photoFiles = [];
   for (const item of state.gallery) {
     if (item.type === "photo") {
+      if (!item.file && item.remoteUrl) {   // photo reprise d'un brouillon : on la récupère depuis le stockage
+        const blob = await (await fetch(item.remoteUrl)).blob();
+        item.file = new File([blob], "photo.jpg", { type: blob.type || "image/jpeg" });
+      }
       const idx = photoFiles.length;
       photoFiles.push(item.file);
       content.push({ type: "photo", photo_index: idx, caption: item.caption, scale: item.scale });
@@ -1443,6 +1468,7 @@ document.getElementById("btnReset").addEventListener("click", async () => {
     exterieur: { nom: "", dataUrl: null },
   };
 
+  await discardDraft();
   setStatus("Formulaire réinitialisé", "info");
 });
 
@@ -1605,6 +1631,138 @@ function getDemandePayload() {
     statut: $id("dmStatut").value,
     suivi: { commande_num: v("dmCmdNum"), commande_date: $id("dmCmdDate").value, livraison_reelle: $id("dmLivReelle").value, commentaire: v("dmSuiviCom") },
   };
+}
+
+/* ---- Brouillon du rapport en cours : sauvegardé sur le serveur ---- */
+// Le rapport d'un technicien est enregistré automatiquement (champs, tableau, contrôle d'armoire, photos,
+// signatures, logo) : il le retrouve tel quel plusieurs heures plus tard, même depuis un autre appareil.
+const DRAFT_TEXT_FIELDS = ["fFolder", "fTechnicien", "fClient", "fSite", "fAdresse", "fContact", "fEquipement", "fSerie", "fObservations"];
+const DRAFT_FIELDS = [...DRAFT_TEXT_FIELDS, "fDate", "fFilename"];
+let draftLastJson = "", draftBusy = false, draftTimerStarted = false;
+
+function draftSetIndicator(text, kind) {
+  const el = document.getElementById("draftIndicator");
+  if (!el) return;
+  el.textContent = text; el.className = "draft-indicator" + (kind ? " " + kind : "");
+}
+const draftClock = () => new Date().toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+
+function draftHasContent() {
+  if (DRAFT_TEXT_FIELDS.some(id => document.getElementById(id).value.trim())) return true;
+  if (state.gallery.length || state.logoClient.file || state.logoClient.url) return true;
+  if (Object.values(state.signatures).some(s => s.nom || s.dataUrl)) return true;
+  const it = getItemsPayload();
+  if (it.length > 1 || (it[0] && (it[0].designation !== "Prestation / Élément" || it[0].qte !== 1 || it[0].pu !== 0))) return true;
+  const ar = getArmoirePayload();
+  if (["affaire", "identification", "plan", "indice", "cableur", "controleur"].some(k => ar[k])) return true;
+  return ar.sections.some(sec => sec.items.some(i => i.value || i.comment));
+}
+
+// Envoie vers le stockage les photos / le logo qui n'y sont pas encore (sinon ils seraient perdus à la fermeture).
+async function draftUploadFile(file) {
+  const fd = new FormData(); fd.append("fichier", file, file.name || "photo.jpg");
+  return (await api("/api/draft/photo", { method: "POST", body: fd })).url;
+}
+async function draftSyncUploads() {
+  for (const item of state.gallery) {
+    if (item.type === "photo" && !item.remoteUrl && item.file) {
+      try { item.remoteUrl = await draftUploadFile(item.file); } catch (_) { /* réessayé au prochain passage */ }
+    }
+  }
+  const lg = state.logoClient;
+  if (lg.file && !lg.remoteUrl) { try { lg.remoteUrl = await draftUploadFile(lg.file); } catch (_) {} }
+}
+
+function serializeDraft() {
+  const fields = Object.fromEntries(DRAFT_FIELDS.map(id => [id, document.getElementById(id).value]));
+  return {
+    v: 1,
+    template: state.template,
+    fields, include_map: document.getElementById("fIncludeMap").checked,
+    items: getItemsPayload(),
+    armoire: getArmoirePayload(),
+    gallery: state.gallery.map(it => it.type === "photo"
+      ? (it.remoteUrl ? { type: "photo", url: it.remoteUrl, caption: it.caption, scale: it.scale } : null)
+      : { type: "text", text: it.text }).filter(Boolean),
+    logo: (state.logoClient.remoteUrl || state.logoClient.url) ? { url: state.logoClient.remoteUrl || state.logoClient.url, name: state.logoClient.name } : null,
+    signatures: state.signatures,
+  };
+}
+
+async function draftTick() {
+  if (draftBusy || !state.user || isStandaloneTemplate(state.template)) return;   // demande/planning : enregistrement dédié
+  draftBusy = true;
+  try {
+    if (!draftHasContent()) {
+      if (draftLastJson) { await api("/api/draft", { method: "DELETE" }); draftLastJson = ""; draftSetIndicator("", ""); }
+      return;
+    }
+    await draftSyncUploads();
+    const json = JSON.stringify(serializeDraft());
+    if (json === draftLastJson) return;
+    draftSetIndicator("⏳ Enregistrement du brouillon…", "");
+    await api("/api/draft", { method: "PUT", body: JSON.stringify({ draft: JSON.parse(json) }) });
+    draftLastJson = json;
+    draftSetIndicator(`💾 Brouillon enregistré à ${draftClock()}`, "ok");
+  } catch (e) {
+    draftSetIndicator("⚠️ Brouillon non enregistré", "warn");
+  } finally { draftBusy = false; }
+}
+
+function startDraftAutosave() {
+  if (draftTimerStarted) return;
+  draftTimerStarted = true;
+  setInterval(draftTick, 8000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") draftTick(); });
+  window.addEventListener("pagehide", draftTick);
+}
+
+async function discardDraft() {
+  draftLastJson = "";
+  draftSetIndicator("", "");
+  try { await api("/api/draft", { method: "DELETE" }); } catch (_) {}
+}
+
+function applyDraft(d) {
+  const f = d.fields || {};
+  DRAFT_FIELDS.forEach(id => { if (f[id] !== undefined) document.getElementById(id).value = f[id]; });
+  document.getElementById("fIncludeMap").checked = !!d.include_map;
+  const allowed = state.allowedTemplates || ["intervention"];
+  state.template = allowed.includes(d.template) && !isStandaloneTemplate(d.template) ? d.template : (allowed.find(t => !isStandaloneTemplate(t)) || allowed[0]);
+  document.querySelectorAll(".template-tab").forEach(t => t.classList.toggle("active", t.dataset.template === state.template));
+  applyTemplateVisibility(state.template);
+
+  itemsBody.innerHTML = ""; selectedRow = null;
+  (d.items && d.items.length ? d.items : [null]).forEach(it => {
+    addItemRow();
+    if (!it) return;
+    const tr = itemsBody.lastElementChild;
+    tr.querySelector(".it-desig").value = it.designation; tr.querySelector(".it-qte").value = it.qte; tr.querySelector(".it-pu").value = it.pu;
+  });
+  updateItemsTotal();
+  setArmoirePayload(d.armoire);
+
+  state.gallery = (d.gallery || []).map(it => it.type === "photo"
+    ? { type: "photo", file: null, remoteUrl: it.url, previewUrl: it.url, caption: it.caption || "", scale: it.scale || 1.0 }
+    : { type: "text", text: it.text || "" });
+  renderGallery();
+  state.signatures = { technicien: { nom: "", dataUrl: null }, client: { nom: "", dataUrl: null }, exterieur: { nom: "", dataUrl: null }, ...(d.signatures || {}) };
+  if (d.logo && d.logo.url) {
+    state.logoClient = { file: null, url: d.logo.url, remoteUrl: d.logo.url, name: d.logo.name || "logo" };
+    showLogoFilled(d.logo.url, state.logoClient.name);
+  }
+}
+
+async function restoreDraft() {
+  try {
+    const r = await api("/api/draft");
+    if (!r.draft) return;
+    applyDraft(r.draft);
+    draftLastJson = JSON.stringify(serializeDraft());
+    const when = r.updated_at ? formatRapportDate(r.updated_at) : "";
+    draftSetIndicator(`📝 Brouillon repris${when ? " (enregistré le " + when + ")" : ""}`, "ok");
+    setStatus("Votre rapport en cours a été repris là où vous l'aviez laissé.", "success");
+  } catch (_) { /* pas de brouillon exploitable : formulaire vierge */ }
 }
 
 /* ---- Brouillons locaux : le travail en cours survit à un rechargement de page ---- */
@@ -2109,7 +2267,29 @@ function formatRapportDate(iso) {
     + " à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 }
 
+async function renderRapportsStorage() {
+  const box = document.getElementById("rapportsStorage");
+  if (!box) return;
+  try {
+    const s = await api("/api/rapports/stats");
+    const used = formatStorage(s.total_bytes);
+    let html = `<span>💾 <b>${used}</b> utilisés par ${s.count} rapport${s.count > 1 ? "s" : ""}</span>`;
+    if (s.quota_bytes) {
+      const pct = Math.min(100, Math.round(100 * s.total_bytes / s.quota_bytes));
+      html += `<span class="storage-bar"><i style="width:${pct}%" class="${pct >= 90 ? "crit" : pct >= 70 ? "warn" : ""}"></i></span><span>${pct} % de ${formatStorage(s.quota_bytes)}</span>`;
+    }
+    box.innerHTML = html;
+  } catch (_) { box.textContent = ""; }
+}
+function formatStorage(bytes) {
+  if (!bytes) return "0 Ko";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} Ko`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} Mo`;
+  return `${(bytes / 1024 ** 3).toFixed(2).replace(".", ",")} Go`;
+}
+
 async function renderRapportsList() {
+  renderRapportsStorage();
   const list = document.getElementById("rapportsList");
   list.innerHTML = '<div class="modal-empty">Chargement…</div>';
   let rapports;

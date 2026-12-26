@@ -94,3 +94,10 @@ CREATE TABLE IF NOT EXISTS plannings (
     created_at TIMESTAMPTZ DEFAULT now(),
     updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Brouillon du rapport en cours (un par utilisateur)
+CREATE TABLE IF NOT EXISTS brouillons (
+    user_id INTEGER PRIMARY KEY,
+    data TEXT NOT NULL DEFAULT '{}',
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
