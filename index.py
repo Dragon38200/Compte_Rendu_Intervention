@@ -100,6 +100,12 @@ CREATE TABLE IF NOT EXISTS fonds_page (
     footer_b64 TEXT,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS email_modeles (
+    template_id TEXT PRIMARY KEY,
+    subject TEXT,
+    body TEXT,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS demandes_materiel (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_by INTEGER,
@@ -188,6 +194,14 @@ _POSTGRES_SCHEMA_STATEMENTS = [
     CREATE TABLE IF NOT EXISTS brouillons (
         user_id INTEGER PRIMARY KEY,
         data TEXT NOT NULL DEFAULT '{}',
+        updated_at TIMESTAMPTZ DEFAULT now()
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS email_modeles (
+        template_id TEXT PRIMARY KEY,
+        subject TEXT,
+        body TEXT,
         updated_at TIMESTAMPTZ DEFAULT now()
     );
     """,
@@ -653,6 +667,54 @@ ARMOIRE_TEMPLATE_IDS = ("verif_armoire", "verif_armoire_crealis")
 def get_template_doc_title(payload):
     tpl = REPORT_TEMPLATES.get(payload.get("template"), REPORT_TEMPLATES[DEFAULT_TEMPLATE_ID])
     return tpl["doc_title"]
+
+
+# ----------------------------------------------------------------------
+#  Modèle des e-mails d'envoi (paramétrable dans le menu admin)
+#  Variables : {document} {societe} {client} {site} {date} {technicien} {auteur}
+#  Une ligne dont toutes les variables sont vides est supprimée.
+# ----------------------------------------------------------------------
+EMAIL_VARIABLES = ("document", "societe", "client", "site", "date", "technicien", "auteur")
+DEFAULT_EMAIL_SUBJECT = "{document} — {societe} — {client}"
+DEFAULT_EMAIL_BODY = (
+    "Bonjour,\n\nVeuillez trouver ci-joint le document : {document}.\n"
+    "Client : {client}\nSite : {site}\nDate : {date}\n\nCordialement,\n{societe}"
+)
+
+
+def get_email_model(template_id):
+    """(sujet, corps, personnalisé?) : modèle du type de rapport, sinon modèle « tous les types », sinon défaut."""
+    try:
+        for key in (template_id, "*"):
+            row = db_fetchone("SELECT subject, body FROM email_modeles WHERE template_id = %s", (key,))
+            if row and (row.get("subject") or row.get("body")):
+                return (row.get("subject") or DEFAULT_EMAIL_SUBJECT, row.get("body") or DEFAULT_EMAIL_BODY, True)
+    except Exception as e:
+        print(f"Avertissement : modèle d'e-mail ignoré ({e})")
+    return DEFAULT_EMAIL_SUBJECT, DEFAULT_EMAIL_BODY, False
+
+
+def _fill_email_text(text, values):
+    var_re = re.compile(r"\{(" + "|".join(EMAIL_VARIABLES) + r")\}")
+    out = []
+    for line in (text or "").split("\n"):
+        names = var_re.findall(line)
+        if names and not any(values.get(n) for n in names):
+            continue          # ligne uniquement faite de variables vides : supprimée
+        out.append(var_re.sub(lambda m: values.get(m.group(1)) or "", line))
+    return "\n".join(out)
+
+
+def render_email_model(template_id, values):
+    subj_tpl, body_tpl, _ = get_email_model(template_id)
+    subject = _fill_email_text(subj_tpl.replace("\n", " "), values)
+    # Séparateurs orphelins quand une variable est vide (ex. « Doc — Société — »).
+    subject = re.sub(r"(\s*[—–-]\s*)+$", "", subject)
+    subject = re.sub(r"\s*([—–-])\s*(?:[—–-]\s*)+", r" \1 ", subject).strip()
+    subject = subject or values.get("document") or "Rapport"
+    body = _fill_email_text(body_tpl, values)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    return subject, body
 
 
 # Envoi via un compte Gmail : GMAIL_USER (adresse complète) + GMAIL_APP_PASSWORD (mot de passe
@@ -3232,24 +3294,16 @@ def send_report_email():
     company = "SMATI" if tpl_id in ("verif_armoire_crealis", "demande_materiel_smati", "planning_smati") else \
         "Climalife" if tpl_id == "crealis" else "Mounier SAS"
     doc_label = (REPORT_TEMPLATES.get(tpl_id) or REPORT_TEMPLATES[DEFAULT_TEMPLATE_ID])["label"]
-    subject_parts = [f"{doc_label} — {company}"]
-    if client:
-        subject_parts.append(f"— {client}")
-    subject = " ".join(subject_parts)
-
-    body_lines = ["Bonjour,", "", f"Veuillez trouver ci-joint le document : {doc_label}."]
-    if client:
-        body_lines.append(f"Client : {client}")
-    if (payload.get("site") or "").strip():
-        body_lines.append(f"Site : {payload.get('site').strip()}")
-    if (payload.get("date") or "").strip():
-        body_lines.append(f"Date : {payload.get('date').strip()}")
-    body_lines += ["", "Cordialement,", company]
-    body_text = "\n".join(body_lines)
+    author = db_fetchone("SELECT email FROM users WHERE id = %s", (g.user_id,)) or {}
+    subject, body_text = render_email_model(tpl_id, {
+        "document": doc_label, "societe": company, "client": client,
+        "site": (payload.get("site") or "").strip(), "date": (payload.get("date") or "").strip(),
+        "technicien": (payload.get("technicien") or "").strip(),
+        "auteur": (author.get("email") or "").strip(),
+    })
 
     try:
         # L'auteur (identifiant = son adresse email) est mis en copie.
-        author = db_fetchone("SELECT email FROM users WHERE id = %s", (g.user_id,)) or {}
         author_email = (author.get("email") or "").strip()
         cc = [author_email] if "@" in author_email and author_email.lower() not in seen else None
         send_email_with_attachment(recipients, subject, body_text, file_bytes, filename, mimetype, cc=cc)
@@ -3411,6 +3465,46 @@ def admin_delete_user(user_id):
     if not owner:
         return jsonify({"error": "Utilisateur introuvable."}), 404
     db_execute("DELETE FROM users WHERE id = %s", (user_id,))
+    return jsonify({"ok": True})
+
+
+@app.get("/api/admin/email-modeles")
+@admin_required
+def admin_list_email_models():
+    rows = {r["template_id"]: r for r in db_fetchall("SELECT template_id, subject, body FROM email_modeles")}
+    items = [{"template_id": "*", "label": "Tous les types (modèle par défaut)"}] + [
+        {"template_id": tid, "label": t["label"]} for tid, t in REPORT_TEMPLATES.items()]
+    for it in items:
+        r = rows.get(it["template_id"])
+        it["custom"] = bool(r and (r.get("subject") or r.get("body")))
+        it["subject"] = (r or {}).get("subject") or ""
+        it["body"] = (r or {}).get("body") or ""
+    return jsonify({"items": items, "default_subject": DEFAULT_EMAIL_SUBJECT,
+                    "default_body": DEFAULT_EMAIL_BODY, "variables": list(EMAIL_VARIABLES)})
+
+
+@app.put("/api/admin/email-modeles/<template_id>")
+@admin_required
+def admin_set_email_model(template_id):
+    if template_id != "*" and template_id not in REPORT_TEMPLATES:
+        return jsonify({"error": "Type de rapport inconnu."}), 404
+    data = request.get_json(force=True, silent=True) or {}
+    subject = (data.get("subject") or "").strip()[:300]
+    body = (data.get("body") or "").replace("\r\n", "\n").strip()[:5000]
+    if not subject and not body:
+        return jsonify({"error": "Sujet et message vides."}), 400
+    if db_fetchone("SELECT template_id FROM email_modeles WHERE template_id = %s", (template_id,)):
+        db_execute("UPDATE email_modeles SET subject = %s, body = %s, updated_at = CURRENT_TIMESTAMP WHERE template_id = %s",
+                   (subject, body, template_id))
+    else:
+        db_execute("INSERT INTO email_modeles (template_id, subject, body) VALUES (%s, %s, %s)", (template_id, subject, body))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/admin/email-modeles/<template_id>")
+@admin_required
+def admin_reset_email_model(template_id):
+    db_execute("DELETE FROM email_modeles WHERE template_id = %s", (template_id,))
     return jsonify({"ok": True})
 
 

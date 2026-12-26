@@ -109,3 +109,11 @@ CREATE TABLE IF NOT EXISTS fonds_page (
     footer_b64 TEXT,
     updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Modèles d'e-mail d'envoi (sujet / message), par type de rapport ou '*' pour tous
+CREATE TABLE IF NOT EXISTS email_modeles (
+    template_id TEXT PRIMARY KEY,
+    subject TEXT,
+    body TEXT,
+    updated_at TIMESTAMPTZ DEFAULT now()
+);

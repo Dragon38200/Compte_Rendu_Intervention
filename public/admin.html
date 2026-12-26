@@ -211,6 +211,25 @@
   </p>
   <div id="fonds-grid" class="fond-grid"></div>
 
+  <h2 class="admin-section-title" style="margin-top:10px">Modèle des e-mails d'envoi</h2>
+  <div class="fond-card" style="margin-bottom:30px;max-width:720px">
+    <div class="user-form" style="margin-bottom:8px">
+      <select id="em-tpl" style="flex:1 1 260px"></select>
+      <span id="em-badge" class="fond-badge" style="margin:0"></span>
+    </div>
+    <label class="lbl" for="em-subject" style="font-size:11px;color:var(--text-muted)">OBJET</label>
+    <input type="text" id="em-subject" style="width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:13px">
+    <label class="lbl" for="em-body" style="font-size:11px;color:var(--text-muted)">MESSAGE</label>
+    <textarea id="em-body" rows="10" style="width:100%;box-sizing:border-box;margin:4px 0 8px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:13px;font-family:inherit"></textarea>
+    <p id="em-vars" style="color:var(--text-muted);font-size:12px;margin:0 0 10px"></p>
+    <div class="fond-part"><div class="lbl">Aperçu (données d'exemple)</div>
+      <pre id="em-preview" style="white-space:pre-wrap;margin:0;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;font-family:inherit"></pre></div>
+    <div class="acts" style="display:flex;gap:8px">
+      <button id="em-save" class="btn btn-primary btn-sm">Enregistrer</button>
+      <button id="em-reset" class="btn btn-danger-ghost btn-sm">Rétablir le modèle d'origine</button>
+    </div>
+  </div>
+
   <div id="um-back" class="um-back hidden">
     <div class="um-card">
       <h3>Modifier l'utilisateur</h3>

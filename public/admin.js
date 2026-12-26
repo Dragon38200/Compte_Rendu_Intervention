@@ -260,6 +260,57 @@
   }
   async function loadFonds() { renderFonds(await api("/api/admin/fonds")); }
 
+  // --- Modèle des e-mails ---
+  const emTpl = document.getElementById("em-tpl");
+  const emSubject = document.getElementById("em-subject");
+  const emBody = document.getElementById("em-body");
+  let emData = null;
+  const EM_SAMPLE = { document: "Rapport d'intervention", societe: "Mounier SAS", client: "ARCELOR", site: "Valenciennes",
+                      date: "26/12/2026", technicien: "J. Dupont", auteur: "technicien@exemple.fr" };
+  function emFill(text) {
+    return (text || "").split("\n").map((l) => l.replace(/\{(\w+)\}/g, (m, k) => (k in EM_SAMPLE ? EM_SAMPLE[k] : m))).join("\n");
+  }
+  function emRefreshPreview() {
+    document.getElementById("em-preview").textContent = "Objet : " + emFill(emSubject.value) + "\n\n" + emFill(emBody.value);
+  }
+  function emShow() {
+    if (!emData) return;
+    const it = emData.items.find((x) => x.template_id === emTpl.value);
+    emSubject.value = it.subject || emData.default_subject;
+    emBody.value = it.body || emData.default_body;
+    const b = document.getElementById("em-badge");
+    b.textContent = it.custom ? "Modèle personnalisé" : "Modèle d'origine";
+    b.className = "fond-badge" + (it.custom ? " custom" : "");
+    emRefreshPreview();
+  }
+  async function loadEmailModels() {
+    const keep = emTpl.value;
+    emData = await api("/api/admin/email-modeles");
+    emTpl.innerHTML = emData.items.map((i) => `<option value="${i.template_id}">${esc(i.label)}${i.custom ? " ✎" : ""}</option>`).join("");
+    if (keep) emTpl.value = keep;
+    document.getElementById("em-vars").innerHTML = "Variables : " + emData.variables.map((v) => `<code>{${v}}</code>`).join(" ") +
+      " — une ligne dont toutes les variables sont vides est supprimée.";
+    emShow();
+  }
+  emTpl.addEventListener("change", emShow);
+  emSubject.addEventListener("input", emRefreshPreview);
+  emBody.addEventListener("input", emRefreshPreview);
+  document.getElementById("em-save").addEventListener("click", async () => {
+    try {
+      await api(`/api/admin/email-modeles/${encodeURIComponent(emTpl.value)}`, { method: "PUT",
+        body: JSON.stringify({ subject: emSubject.value, body: emBody.value }) });
+      await loadEmailModels();
+      window.alert("Modèle enregistré.");
+    } catch (e) { window.alert(e.message || "Erreur."); }
+  });
+  document.getElementById("em-reset").addEventListener("click", async () => {
+    if (!window.confirm("Rétablir le modèle d'origine pour ce type ?")) return;
+    try {
+      await api(`/api/admin/email-modeles/${encodeURIComponent(emTpl.value)}`, { method: "DELETE" });
+      await loadEmailModels();
+    } catch (e) { window.alert(e.message || "Erreur."); }
+  });
+
   async function loadDashboard() {
     const [stats, users] = await Promise.all([
       api("/api/admin/stats"),
@@ -268,6 +319,7 @@
     renderStats(stats);
     renderUsers(users);
     loadFonds().catch(() => {});
+    loadEmailModels().catch(() => {});
   }
 
   async function init() {
