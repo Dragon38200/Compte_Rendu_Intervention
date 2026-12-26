@@ -636,6 +636,41 @@ def get_template_doc_title(payload):
     return tpl["doc_title"]
 
 
+# Envoi via un compte Gmail : GMAIL_USER (adresse complète) + GMAIL_APP_PASSWORD (mot de passe
+# d'application de 16 caractères, avec la validation en 2 étapes activée sur le compte Google).
+GMAIL_USER = (os.environ.get("GMAIL_USER") or "").strip()
+GMAIL_APP_PASSWORD = re.sub(r"\s+", "", os.environ.get("GMAIL_APP_PASSWORD") or "")   # les espaces d'affichage Google sont ignorés
+
+
+def _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype):
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+    from email.utils import formataddr
+
+    msg = EmailMessage()
+    msg["From"] = formataddr((EMAIL_FROM_NAME, GMAIL_USER))
+    msg["To"] = to_email
+    msg["Subject"] = subject
+    msg.set_content(body_text)
+    maintype, _, subtype = (attachment_mimetype or "application/octet-stream").partition("/")
+    msg.add_attachment(attachment_bytes, maintype=maintype or "application", subtype=subtype or "octet-stream",
+                       filename=attachment_filename)
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as smtp:
+            smtp.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+            smtp.send_message(msg)
+    except smtplib.SMTPAuthenticationError:
+        raise RuntimeError(
+            "Gmail a refusé la connexion : vérifiez GMAIL_USER et le mot de passe d'application "
+            "GMAIL_APP_PASSWORD (16 caractères, validation en 2 étapes activée sur le compte Google)."
+        )
+    except smtplib.SMTPRecipientsRefused:
+        raise RuntimeError("Adresse du destinataire refusée par Gmail.")
+    except (smtplib.SMTPException, OSError) as e:
+        raise RuntimeError(f"Échec de l'envoi via Gmail : {e}")
+
+
 def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype):
     """
     Envoie un email avec une pièce jointe via l'API Resend. Lève une
@@ -643,10 +678,14 @@ def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, a
     domaine non vérifié, adresse invalide, etc.), à charge de l'appelant
     de la transformer en réponse HTTP adaptée.
     """
+    # Gmail (SMTP + mot de passe d'application) prioritaire s'il est configuré, sinon Resend.
+    if GMAIL_USER and GMAIL_APP_PASSWORD:
+        return _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype)
+
     if not RESEND_API_KEY:
         raise RuntimeError(
-            "L'envoi par email n'est pas configuré sur le serveur "
-            "(variable d'environnement RESEND_API_KEY manquante)."
+            "L'envoi par email n'est pas configuré sur le serveur : définissez les variables "
+            "d'environnement GMAIL_USER et GMAIL_APP_PASSWORD (ou RESEND_API_KEY) dans Vercel."
         )
 
     resp = requests.post(
@@ -2952,19 +2991,23 @@ def send_report_email():
         return jsonify({"error": f"Échec de la génération du rapport : {e}"}), 500
 
     client = (payload.get("client") or "").strip()
-    subject_parts = ["Rapport d'intervention Mounier SAS"]
+    tpl_id = payload.get("template")
+    company = "SMATI" if tpl_id in ("verif_armoire_crealis", "demande_materiel_smati", "planning_smati") else \
+        "Climalife" if tpl_id == "crealis" else "Mounier SAS"
+    doc_label = (REPORT_TEMPLATES.get(tpl_id) or REPORT_TEMPLATES[DEFAULT_TEMPLATE_ID])["label"]
+    subject_parts = [f"{doc_label} — {company}"]
     if client:
         subject_parts.append(f"— {client}")
     subject = " ".join(subject_parts)
 
-    body_lines = ["Bonjour,", "", "Veuillez trouver ci-joint le rapport d'intervention."]
+    body_lines = ["Bonjour,", "", f"Veuillez trouver ci-joint le document : {doc_label}."]
     if client:
         body_lines.append(f"Client : {client}")
     if (payload.get("site") or "").strip():
         body_lines.append(f"Site : {payload.get('site').strip()}")
     if (payload.get("date") or "").strip():
         body_lines.append(f"Date : {payload.get('date').strip()}")
-    body_lines += ["", "Cordialement,", "Mounier SAS"]
+    body_lines += ["", "Cordialement,", company]
     body_text = "\n".join(body_lines)
 
     try:

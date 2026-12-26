@@ -205,3 +205,20 @@ utilisée.
 - **Signatures et photos** ne sont pas conservées entre deux rapports : il
   faut les refournir (ou redessiner la signature) à chaque génération,
   comme avec l'app de bureau.
+
+## Envoi des rapports par email (Gmail)
+
+Le bouton « ✉️ Envoyer par email » envoie le rapport (Word ou PDF) en pièce jointe.
+Deux moyens d'envoi, choisis automatiquement : **Gmail** s'il est configuré, sinon **Resend** (`RESEND_API_KEY`).
+
+Pour Gmail, dans Vercel → Project → Settings → Environment Variables (Environment : Production), puis **Redeploy** :
+
+| Key | Value | Sensitive |
+|---|---|---|
+| `GMAIL_USER` | l'adresse Gmail complète qui enverra les mails | non |
+| `GMAIL_APP_PASSWORD` | le mot de passe d'application de 16 caractères (espaces ignorés) | **oui** |
+
+Le mot de passe d'application se crée sur le compte Google (validation en 2 étapes activée) :
+<https://myaccount.google.com/apppasswords>. Ne jamais utiliser le mot de passe normal du compte.
+
+Variables facultatives : `EMAIL_FROM_NAME` (nom affiché de l'expéditeur), `OSM_CONTACT` (contact indiqué à OpenStreetMap).
