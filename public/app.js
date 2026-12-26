@@ -2227,6 +2227,36 @@ document.getElementById("modalBackdrop").addEventListener("click", () => {
 /* ===================================================================== */
 /*  Carte (adresse client)                                               */
 /* ===================================================================== */
+/* Adresse = position actuelle du smartphone (GPS) */
+document.getElementById("btnLocateAdresse").addEventListener("click", () => {
+  const btn = document.getElementById("btnLocateAdresse");
+  if (!navigator.geolocation) {
+    alert("La géolocalisation n'est pas disponible sur cet appareil.");
+    return;
+  }
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳";
+  const done = () => { btn.disabled = false; btn.textContent = label; };
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    try {
+      const { latitude, longitude } = pos.coords;
+      const r = await api(`/api/reverse-geocode?lat=${latitude}&lon=${longitude}`);
+      document.getElementById("fAdresse").value = r.adresse;
+      document.getElementById("fAdresse").dispatchEvent(new Event("input", { bubbles: true }));
+    } catch (e) {
+      alert(e.message || "Impossible de déterminer l'adresse.");
+    } finally {
+      done();
+    }
+  }, (err) => {
+    done();
+    alert(err.code === 1
+      ? "Autorisation de localisation refusée. Autorise la position pour ce site dans les réglages du navigateur."
+      : "Position introuvable. Vérifie que le GPS est activé et réessaie.");
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+});
+
 document.getElementById("btnMapAdresse").addEventListener("click", () => {
   const adresse = document.getElementById("fAdresse").value.trim();
   if (!adresse) {

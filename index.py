@@ -2839,6 +2839,39 @@ def upload_draft_photo():
     return jsonify({"url": url, "taille": len(data)}), 201
 
 
+@app.get("/api/reverse-geocode")
+@login_required
+def reverse_geocode():
+    """Convertit une position GPS (lat, lon) en adresse postale (OpenStreetMap)."""
+    try:
+        lat = float(request.args.get("lat", ""))
+        lon = float(request.args.get("lon", ""))
+    except ValueError:
+        return jsonify({"error": "Coordonnées invalides."}), 400
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return jsonify({"error": "Coordonnées invalides."}), 400
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/reverse",
+            params={"lat": lat, "lon": lon, "format": "jsonv2", "zoom": 18,
+                    "addressdetails": 1, "accept-language": "fr"},
+            headers={"User-Agent": OSM_USER_AGENT},
+            timeout=8,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        ad = data.get("address") or {}
+        rue = " ".join(x for x in (ad.get("house_number"), ad.get("road") or ad.get("pedestrian")) if x)
+        ville = ad.get("city") or ad.get("town") or ad.get("village") or ad.get("municipality") or ""
+        cp_ville = " ".join(x for x in (ad.get("postcode"), ville) if x)
+        adresse = ", ".join(x for x in (rue, cp_ville) if x) or data.get("display_name", "")
+        if not adresse:
+            return jsonify({"error": "Aucune adresse trouvée pour cette position."}), 404
+        return jsonify({"adresse": adresse})
+    except Exception as e:
+        return jsonify({"error": f"Service d'adresse indisponible ({e.__class__.__name__})."}), 502
+
+
 @app.get("/api/rapports/stats")
 @login_required
 def rapports_stats():
