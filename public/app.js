@@ -1422,7 +1422,7 @@ document.getElementById("btnEmailSend").addEventListener("click", async () => {
     if (data.save_warning) {
       setStatus(`Rapport envoyé à ${data.sent_to}, mais pas enregistré dans "Tous les rapports" : ${data.save_warning}`, "error");
     } else {
-      setStatus(`Rapport envoyé par email à ${data.sent_to}`, "success");
+      setStatus(`Rapport envoyé par email à ${data.sent_to}${data.cc && data.cc.length ? " (copie : " + data.cc.join(", ") + ")" : ""}`, "success");
     }
   } catch (err) {
     emailError.textContent = err.message;

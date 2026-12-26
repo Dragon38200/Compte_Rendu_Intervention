@@ -413,6 +413,7 @@ ROLE_TEMPLATES = {
     "admin": ALL_TEMPLATE_IDS,
     "crealis": ("crealis",),
     "smati": ("verif_armoire_crealis", "demande_materiel_smati", "planning_smati"),
+    "smati_armoire": ("verif_armoire_crealis",),
     "mounier": ("intervention", "verif_armoire", "prep_intervention"),
 }
 DEFAULT_ROLE = "mounier"
@@ -642,7 +643,7 @@ GMAIL_USER = (os.environ.get("GMAIL_USER") or "").strip()
 GMAIL_APP_PASSWORD = re.sub(r"\s+", "", os.environ.get("GMAIL_APP_PASSWORD") or "")   # les espaces d'affichage Google sont ignorés
 
 
-def _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype):
+def _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype, cc=None):
     import smtplib
     import ssl
     from email.message import EmailMessage
@@ -651,6 +652,8 @@ def _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_f
     msg = EmailMessage()
     msg["From"] = formataddr((EMAIL_FROM_NAME, GMAIL_USER))
     msg["To"] = to_email
+    if cc:
+        msg["Cc"] = ", ".join(cc)
     msg["Subject"] = subject
     msg.set_content(body_text)
     maintype, _, subtype = (attachment_mimetype or "application/octet-stream").partition("/")
@@ -671,7 +674,7 @@ def _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_f
         raise RuntimeError(f"Échec de l'envoi via Gmail : {e}")
 
 
-def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype):
+def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype, cc=None):
     """
     Envoie un email avec une pièce jointe via l'API Resend. Lève une
     exception avec un message clair en cas de problème (clé manquante,
@@ -680,7 +683,7 @@ def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, a
     """
     # Gmail (SMTP + mot de passe d'application) prioritaire s'il est configuré, sinon Resend.
     if GMAIL_USER and GMAIL_APP_PASSWORD:
-        return _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype)
+        return _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_filename, attachment_mimetype, cc=cc)
 
     if not RESEND_API_KEY:
         raise RuntimeError(
@@ -697,6 +700,7 @@ def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, a
         json={
             "from": f"{EMAIL_FROM_NAME} <{EMAIL_FROM}>",
             "to": [to_email],
+            **({"cc": list(cc)} if cc else {}),
             "subject": subject,
             "html": body_text.replace("\n", "<br>"),
             "attachments": [{
@@ -3082,7 +3086,11 @@ def send_report_email():
     body_text = "\n".join(body_lines)
 
     try:
-        send_email_with_attachment(email_to, subject, body_text, file_bytes, filename, mimetype)
+        # L'auteur (identifiant = son adresse email) est mis en copie.
+        author = db_fetchone("SELECT email FROM users WHERE id = %s", (g.user_id,)) or {}
+        author_email = (author.get("email") or "").strip()
+        cc = [author_email] if "@" in author_email and author_email.lower() != email_to.lower() else None
+        send_email_with_attachment(email_to, subject, body_text, file_bytes, filename, mimetype, cc=cc)
     except Exception as e:
         return jsonify({"error": str(e)}), 502
 
@@ -3097,7 +3105,7 @@ def send_report_email():
         print(f"Avertissement : sauvegarde dans « Tous les rapports » ignorée ({e})")
         traceback.print_exc()
 
-    return jsonify({"ok": True, "sent_to": email_to, "save_warning": save_warning})
+    return jsonify({"ok": True, "sent_to": email_to, "cc": cc, "save_warning": save_warning})
 
 
 @app.post("/api/admin/login")

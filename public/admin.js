@@ -86,6 +86,7 @@
     { id: "mounier", label: "mounier (3 premiers onglets)" },
     { id: "crealis", label: "crealis (onglet Crealis)" },
     { id: "smati", label: "smati (onglet SMATI)" },
+    { id: "smati_armoire", label: "smati_armoire (Vérification armoire SMATI seule)" },
   ];
 
   function renderUsers(users) {
