@@ -35,6 +35,20 @@
     margin: 0 0 22px;
   }
   .admin-field { margin-bottom: 14px; }
+  .user-form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
+  .user-form input, .user-form select, .um-card input {
+    padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text); font-size: 13px; min-width: 0;
+  }
+  .user-form input { flex: 1 1 180px; }
+  .um-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+  .um-back.hidden { display: none; }
+  .um-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; width: 100%; max-width: 380px; }
+  .um-card h3 { margin: 0 0 14px; font-size: 15px; }
+  .um-card label { display: block; font-size: 12px; color: var(--text-muted); margin: 10px 0 4px; }
+  .um-card input { width: 100%; box-sizing: border-box; }
+  .um-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .um-actions + .admin-error, #um-error { margin: 10px 0 0; }
   .admin-error {
     background: rgba(225, 29, 72, 0.12);
     border: 1px solid rgba(225, 29, 72, 0.35);
@@ -156,6 +170,12 @@
     <div id="admin-stats" class="stats-grid"></div>
 
     <h2 class="admin-section-title">Utilisateurs</h2>
+    <form id="user-create-form" class="user-form" autocomplete="off">
+      <input type="email" id="uc-email" placeholder="Adresse email (identifiant)" required>
+      <input type="text" id="uc-password" placeholder="Mot de passe (6 car. min.)" minlength="6" required>
+      <select id="uc-role"></select>
+      <button type="submit" class="btn btn-primary btn-sm">+ Ajouter</button>
+    </form>
     <div id="admin-users-wrap">
       <table class="admin-table">
         <thead>
@@ -172,6 +192,21 @@
         </thead>
         <tbody id="admin-users-body"></tbody>
       </table>
+    </div>
+  </div>
+
+  <div id="um-back" class="um-back hidden">
+    <div class="um-card">
+      <h3>Modifier l'utilisateur</h3>
+      <label for="um-email">Adresse email (identifiant)</label>
+      <input type="email" id="um-email">
+      <label for="um-password">Nouveau mot de passe (laisser vide pour ne pas le changer)</label>
+      <input type="text" id="um-password" placeholder="6 caractères minimum" autocomplete="off">
+      <div id="um-error" class="admin-error hidden"></div>
+      <div class="um-actions">
+        <button type="button" id="um-cancel" class="btn btn-ghost btn-sm">Annuler</button>
+        <button type="button" id="um-save" class="btn btn-primary btn-sm">Enregistrer</button>
+      </div>
     </div>
   </div>
 

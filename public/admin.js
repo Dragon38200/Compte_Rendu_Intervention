@@ -89,6 +89,61 @@
     { id: "smati_armoire", label: "smati_armoire (Vérification armoire SMATI seule)" },
   ];
 
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // --- Ajout d'un utilisateur ---
+  const ucRole = document.getElementById("uc-role");
+  ucRole.innerHTML = ROLES.map((r) => `<option value="${r.id}"${r.id === "mounier" ? " selected" : ""}>${r.label}</option>`).join("");
+  document.getElementById("user-create-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = ev.target.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      await api("/api/admin/users", { method: "POST", body: JSON.stringify({
+        email: document.getElementById("uc-email").value,
+        password: document.getElementById("uc-password").value,
+        role: ucRole.value,
+      }) });
+      ev.target.reset();
+      ucRole.value = "mounier";
+      await loadDashboard();
+    } catch (e) {
+      window.alert(e.message || "Erreur lors de la création.");
+    }
+    btn.disabled = false;
+  });
+
+  // --- Modification (email / mot de passe) ---
+  const umBack = document.getElementById("um-back");
+  const umError = document.getElementById("um-error");
+  let umId = null, umOriginalEmail = "";
+  function openEdit(id, email) {
+    umId = id; umOriginalEmail = email;
+    document.getElementById("um-email").value = email;
+    document.getElementById("um-password").value = "";
+    umError.classList.add("hidden");
+    umBack.classList.remove("hidden");
+  }
+  document.getElementById("um-cancel").addEventListener("click", () => umBack.classList.add("hidden"));
+  document.getElementById("um-save").addEventListener("click", async () => {
+    const email = document.getElementById("um-email").value.trim();
+    const password = document.getElementById("um-password").value;
+    const body = {};
+    if (email && email.toLowerCase() !== umOriginalEmail.toLowerCase()) body.email = email;
+    if (password) body.password = password;
+    if (!Object.keys(body).length) { umBack.classList.add("hidden"); return; }
+    try {
+      await api(`/api/admin/users/${umId}`, { method: "PATCH", body: JSON.stringify(body) });
+      umBack.classList.add("hidden");
+      await loadDashboard();
+    } catch (e) {
+      umError.textContent = e.message || "Erreur lors de la modification.";
+      umError.classList.remove("hidden");
+    }
+  });
+
   function renderUsers(users) {
     usersBody.innerHTML = "";
     if (!users.length) {
@@ -100,14 +155,15 @@
     users.forEach((u) => {
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td>${u.email}</td>
+        <td>${esc(u.email)}</td>
         <td><select class="role-select" data-role-id="${u.id}">${ROLES.map(r => `<option value="${r.id}"${r.id === u.role ? " selected" : ""}>${r.label}</option>`).join("")}</select></td>
         <td class="muted">${formatDate(u.created_at)}</td>
         <td>${u.clients}</td>
         <td>${u.techniciens}</td>
         <td>${u.logos}</td>
         <td>${u.rapports}</td>
-        <td><button class="btn btn-danger-ghost btn-sm" data-id="${u.id}" data-email="${u.email}">Supprimer</button></td>
+        <td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" data-edit="${u.id}" data-email="${esc(u.email)}">Modifier</button>
+        <button class="btn btn-danger-ghost btn-sm" data-id="${u.id}" data-email="${esc(u.email)}">Supprimer</button></td>
       `;
       usersBody.appendChild(tr);
     });
@@ -127,6 +183,10 @@
         }
         sel.disabled = false;
       });
+    });
+
+    usersBody.querySelectorAll("button[data-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => openEdit(btn.getAttribute("data-edit"), btn.getAttribute("data-email")));
     });
 
     usersBody.querySelectorAll("button[data-id]").forEach((btn) => {

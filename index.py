@@ -3178,6 +3178,57 @@ def admin_list_users():
     return jsonify(users)
 
 
+def _clean_email_password(data, need_password):
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
+    if email and ("@" not in email or " " in email):
+        return None, None, "Adresse email invalide."
+    if (need_password or password) and len(password) < 6:
+        return None, None, "Mot de passe trop court (6 caractères minimum)."
+    return email, password, None
+
+
+@app.post("/api/admin/users")
+@admin_required
+def admin_create_user():
+    data = request.get_json(force=True, silent=True) or {}
+    email, password, err = _clean_email_password(data, need_password=True)
+    if err or not email:
+        return jsonify({"error": err or "Adresse email requise."}), 400
+    role = (data.get("role") or DEFAULT_ROLE).strip().lower()
+    if role not in ROLE_TEMPLATES:
+        return jsonify({"error": "Rôle invalide."}), 400
+    if db_fetchone("SELECT id FROM users WHERE email = %s", (email,)):
+        return jsonify({"error": "Un compte existe déjà avec cet email."}), 409
+    user_id = db_insert_returning_id(
+        "INSERT INTO users (email, password_hash, role) VALUES (%s, %s, %s)",
+        (email, auth_hash_password(password), role),
+    )
+    return jsonify({"ok": True, "id": user_id}), 201
+
+
+@app.patch("/api/admin/users/<int:user_id>")
+@admin_required
+def admin_update_user(user_id):
+    """Change l'adresse email (= identifiant) et/ou le mot de passe d'un utilisateur."""
+    data = request.get_json(force=True, silent=True) or {}
+    if not db_fetchone("SELECT id FROM users WHERE id = %s", (user_id,)):
+        return jsonify({"error": "Utilisateur introuvable."}), 404
+    email, password, err = _clean_email_password(data, need_password=False)
+    if err:
+        return jsonify({"error": err}), 400
+    if not email and not password:
+        return jsonify({"error": "Rien à modifier."}), 400
+    if email:
+        other = db_fetchone("SELECT id FROM users WHERE email = %s AND id <> %s", (email, user_id))
+        if other:
+            return jsonify({"error": "Cette adresse est déjà utilisée par un autre compte."}), 409
+        db_execute("UPDATE users SET email = %s WHERE id = %s", (email, user_id))
+    if password:
+        db_execute("UPDATE users SET password_hash = %s WHERE id = %s", (auth_hash_password(password), user_id))
+    return jsonify({"ok": True})
+
+
 @app.patch("/api/admin/users/<int:user_id>/role")
 @admin_required
 def admin_set_user_role(user_id):
