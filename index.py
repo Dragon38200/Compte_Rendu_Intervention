@@ -655,7 +655,7 @@ def _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_f
 
     msg = EmailMessage()
     msg["From"] = formataddr((EMAIL_FROM_NAME, GMAIL_USER))
-    msg["To"] = to_email
+    msg["To"] = ", ".join(to_email) if isinstance(to_email, (list, tuple)) else to_email
     if cc:
         msg["Cc"] = ", ".join(cc)
     msg["Subject"] = subject
@@ -703,7 +703,7 @@ def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, a
         },
         json={
             "from": f"{EMAIL_FROM_NAME} <{EMAIL_FROM}>",
-            "to": [to_email],
+            "to": list(to_email) if isinstance(to_email, (list, tuple)) else [to_email],
             **({"cc": list(cc)} if cc else {}),
             "subject": subject,
             "html": body_text.replace("\n", "<br>"),
@@ -3034,9 +3034,25 @@ def send_report_email():
     if denied:
         return denied
 
-    email_to = (request.form.get("email_to") or "").strip()
-    if not email_to or "@" not in email_to:
+    # Plusieurs destinataires possibles (champs « destinataire » et « autres
+    # destinataires »), séparés par une virgule, un point-virgule, un espace
+    # ou un retour à la ligne.
+    raw_to = (request.form.get("email_to") or "") + ";" + (request.form.get("email_to_more") or "")
+    recipients, seen = [], set()
+    for part in re.split(r"[,;\s]+", raw_to):
+        part = part.strip().strip("<>")
+        if not part:
+            continue
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", part):
+            return jsonify({"error": f"Adresse email invalide : {part}"}), 400
+        if part.lower() not in seen:
+            seen.add(part.lower())
+            recipients.append(part)
+    if not recipients:
         return jsonify({"error": "Adresse email du destinataire manquante ou invalide."}), 400
+    if len(recipients) > 20:
+        return jsonify({"error": "20 destinataires maximum."}), 400
+    email_to = ", ".join(recipients)
 
     email_format = (request.form.get("email_format") or "docx").strip().lower()
     if email_format not in ("docx", "pdf"):
@@ -3093,8 +3109,8 @@ def send_report_email():
         # L'auteur (identifiant = son adresse email) est mis en copie.
         author = db_fetchone("SELECT email FROM users WHERE id = %s", (g.user_id,)) or {}
         author_email = (author.get("email") or "").strip()
-        cc = [author_email] if "@" in author_email and author_email.lower() != email_to.lower() else None
-        send_email_with_attachment(email_to, subject, body_text, file_bytes, filename, mimetype, cc=cc)
+        cc = [author_email] if "@" in author_email and author_email.lower() not in seen else None
+        send_email_with_attachment(recipients, subject, body_text, file_bytes, filename, mimetype, cc=cc)
     except Exception as e:
         return jsonify({"error": str(e)}), 502
 

@@ -1389,8 +1389,12 @@ document.getElementById("btnEmailSend").addEventListener("click", async () => {
   emailError.classList.add("hidden");
 
   const emailTo = document.getElementById("emailTo").value.trim();
-  if (!emailTo || !emailTo.includes("@")) {
-    emailError.textContent = "Merci de saisir une adresse email valide.";
+  const emailToMore = document.getElementById("emailToMore").value.trim();
+  const mailRe = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  const all = (emailTo + ";" + emailToMore).split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+  const bad = all.find(x => !mailRe.test(x));
+  if (!emailTo || !all.length || bad) {
+    emailError.textContent = bad ? `Adresse email invalide : ${bad}` : "Merci de saisir une adresse email valide.";
     emailError.classList.remove("hidden");
     return;
   }
@@ -1411,6 +1415,7 @@ document.getElementById("btnEmailSend").addEventListener("click", async () => {
     }
 
     fd.append("email_to", emailTo);
+    fd.append("email_to_more", emailToMore);
     fd.append("email_format", emailFormat);
 
     const resp = await fetch("/api/send-report-email", { method: "POST", credentials: "same-origin", body: fd });

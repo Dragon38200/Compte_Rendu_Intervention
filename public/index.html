@@ -563,7 +563,11 @@
   <div class="modal-body">
     <div class="field">
       <label>DESTINATAIRE</label>
-      <input type="email" id="emailTo" placeholder="client@exemple.fr" required>
+      <input type="text" id="emailTo" placeholder="client@exemple.fr" autocomplete="email" required>
+    </div>
+    <div class="field">
+      <label>AUTRE(S) DESTINATAIRE(S) <span style="font-weight:400;text-transform:none">(facultatif — séparés par « ; » ou « , »)</span></label>
+      <input type="text" id="emailToMore" placeholder="collegue@exemple.fr ; autre@exemple.fr">
     </div>
     <div class="field">
       <label>FORMAT</label>
