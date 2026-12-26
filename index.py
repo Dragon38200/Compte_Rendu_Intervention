@@ -480,6 +480,10 @@ def _set_admin_auth_cookie(resp, token):
 
 
 def _current_admin_authenticated():
+    # Un compte utilisateur ayant le rôle « admin » accède aussi à l'administration.
+    uid = _current_user_id()
+    if uid and _user_role(uid) == "admin":
+        return True
     token = request.cookies.get("admin_token")
     if not token:
         return False

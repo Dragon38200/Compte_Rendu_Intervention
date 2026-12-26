@@ -142,6 +142,7 @@ async function enterApp(user) {
   state.user = user;
   applyRoleTabs();
   document.getElementById("userEmail").textContent = user.email;
+  document.getElementById("btnAdminLink").classList.toggle("hidden", user.role !== "admin");
   authScreen.classList.add("hidden");
   appScreen.classList.remove("hidden");
   await initApp();

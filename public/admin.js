@@ -258,6 +258,10 @@
     } catch (e) {
       // ignore
     }
+    try {
+      const me = await api("/api/admin/me");
+      if (me.authenticated) { window.location.href = "/"; return; }   // compte utilisateur « admin » : retour à l'application
+    } catch (e) { /* ignore */ }
     showLogin();
   });
 
