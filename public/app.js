@@ -2334,3 +2334,23 @@ document.getElementById("btnMesRapports").addEventListener("click", () => {
 });
 
 renderGallery();
+
+
+/* ===================================================================== */
+/*  Version du logiciel (public/version.json) + copyright                */
+/* ===================================================================== */
+(async function showAppVersion() {
+  try {
+    const r = await fetch("version.json", { cache: "no-store" });
+    if (!r.ok) return;
+    const v = await r.json();
+    const d = v.date ? new Date(v.date + "T12:00:00") : null;
+    const dateTxt = d && !isNaN(d) ? d.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" }) : (v.date || "");
+    document.querySelectorAll(".app-version").forEach(el => {
+      el.querySelector(".av-version").textContent = `Version ${v.version}`;
+      el.querySelector(".av-date").textContent = dateTxt ? `mise à jour du ${dateTxt}` : "";
+      if (!dateTxt) el.querySelectorAll(".av-sep").forEach((s, i) => { if (i === 0) s.textContent = ""; });
+      if (d && !isNaN(d)) el.querySelector(".av-year").textContent = d.getFullYear();
+    });
+  } catch (_) { /* hors ligne : on garde l'affichage par défaut */ }
+})();

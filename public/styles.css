@@ -783,3 +783,12 @@ label.checkbox-inline input[type="checkbox"] {
 .storage-bar i.warn { background: #E09A1A; }
 .storage-bar i.crit { background: #D32F2F; }
 @media (max-width: 720px) { .draft-indicator { display: none; } }
+
+/* Version / copyright (écran de connexion + bas de l'application) */
+.app-version { font-size: 12px; color: var(--text-muted); text-align: center; line-height: 1.5; }
+.app-version .av-version { font-weight: 700; }
+.app-version-login { position: absolute; left: 0; right: 0; bottom: 14px; z-index: 1; display: flex; flex-direction: column; align-items: center; padding: 0 16px; }
+.app-version-login .av-copy { opacity: .8; }
+.app-version-app { padding: 18px 16px 22px; }
+.app-version-app .av-sep { opacity: .6; }
+@media (max-width: 720px) { .app-version-app .av-line, .app-version-app .av-sep { display: block; } .app-version-app .av-sep { display: none; } }
