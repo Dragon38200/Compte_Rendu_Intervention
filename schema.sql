@@ -135,3 +135,6 @@ CREATE TABLE IF NOT EXISTS alertes_brouillons (
     user_id INTEGER PRIMARY KEY,
     last_sent TIMESTAMPTZ DEFAULT now()
 );
+
+-- Technicien ayant rédigé le rapport (colonne ajoutée après coup)
+ALTER TABLE rapports ADD COLUMN IF NOT EXISTS technicien TEXT;

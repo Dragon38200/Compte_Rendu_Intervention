@@ -2412,47 +2412,121 @@ function formatStorage(bytes) {
   return `${(bytes / 1024 ** 3).toFixed(2).replace(".", ",")} Go`;
 }
 
-async function renderRapportsList() {
-  renderRapportsStorage();
+/* ---- Liste des rapports : colonnes triables + fenêtre de dates ---- */
+const rf = { all: [], sortKey: "date", sortDir: "desc", mode: "month", anchor: new Date(), q: "" };
+
+function rapportDate(r) {      // date du rapport (saisie JJ/MM/AAAA ou AAAA-MM-JJ), sinon date de génération
+  const s = (r.date_rapport || "").trim();
+  let m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  const c = new Date((r.created_at || "").replace(" ", "T") + ((r.created_at || "").includes("Z") ? "" : "Z"));
+  return isNaN(c) ? null : new Date(c.getFullYear(), c.getMonth(), c.getDate());
+}
+function rfWindow() {          // [début, fin[ de la fenêtre courante
+  const a = new Date(rf.anchor.getFullYear(), rf.anchor.getMonth(), rf.anchor.getDate());
+  if (rf.mode === "day") return [a, new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1)];
+  if (rf.mode === "week") {
+    const s = new Date(a.getFullYear(), a.getMonth(), a.getDate() - ((a.getDay() + 6) % 7));
+    return [s, new Date(s.getFullYear(), s.getMonth(), s.getDate() + 7)];
+  }
+  if (rf.mode === "month") return [new Date(a.getFullYear(), a.getMonth(), 1), new Date(a.getFullYear(), a.getMonth() + 1, 1)];
+  if (rf.mode === "year") return [new Date(a.getFullYear(), 0, 1), new Date(a.getFullYear() + 1, 0, 1)];
+  return null;
+}
+function rfLabelText() {
+  const w = rfWindow();
+  if (!w) return "Toutes les périodes";
+  const f = (d, o) => d.toLocaleDateString("fr-FR", o);
+  if (rf.mode === "day") return f(w[0], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  if (rf.mode === "week") {
+    const end = new Date(w[1].getFullYear(), w[1].getMonth(), w[1].getDate() - 1);
+    return `Semaine du ${f(w[0], { day: "numeric", month: "short" })} au ${f(end, { day: "numeric", month: "short", year: "numeric" })}`;
+  }
+  if (rf.mode === "month") { const t = f(w[0], { month: "long", year: "numeric" }); return t.charAt(0).toUpperCase() + t.slice(1); }
+  return String(w[0].getFullYear());
+}
+function rfShift(dir) {
+  const a = rf.anchor;
+  if (rf.mode === "day") rf.anchor = new Date(a.getFullYear(), a.getMonth(), a.getDate() + dir);
+  else if (rf.mode === "week") rf.anchor = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7 * dir);
+  else if (rf.mode === "month") rf.anchor = new Date(a.getFullYear(), a.getMonth() + dir, 1);
+  else if (rf.mode === "year") rf.anchor = new Date(a.getFullYear() + dir, 0, 1);
+}
+
+function rapportsApplyView() {
   const list = document.getElementById("rapportsList");
-  list.innerHTML = '<div class="modal-empty">Chargement…</div>';
-  let rapports;
-  try {
-    rapports = await api("/api/rapports");
-  } catch (err) {
-    list.innerHTML = `<div class="modal-empty">Impossible de charger la liste : ${err.message}</div>`;
-    return;
-  }
-  if (!rapports.length) {
-    list.innerHTML = '<div class="modal-empty">Aucun rapport enregistré pour l’instant — ils apparaîtront ici après chaque génération (Word, PDF ou envoi par email).</div>';
-    return;
-  }
+  const w = rfWindow();
+  const q = rf.q.trim().toLowerCase();
+  let rows = rf.all.filter(r => {
+    if (w) { const d = rapportDate(r); if (!d || d < w[0] || d >= w[1]) return false; }
+    if (q && ![r.nom, r.client, r.technicien, r.date_rapport].some(v => (v || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+  const val = r => rf.sortKey === "date" ? (rapportDate(r) || new Date(0)).getTime() : (r[rf.sortKey] || "").toLowerCase();
+  rows.sort((a, b) => { const x = val(a), y = val(b); const c = x < y ? -1 : x > y ? 1 : (b.id - a.id) * -1; return rf.sortDir === "asc" ? c : -c; });
+  document.getElementById("rfLabel").textContent = rfLabelText();
+  document.getElementById("rfPrev").disabled = document.getElementById("rfNext").disabled = !w;
+  document.getElementById("rfToday").disabled = !w;
+  document.querySelectorAll(".rapports-table th[data-sort]").forEach(th => {
+    th.querySelector(".sort-ind").textContent = th.dataset.sort === rf.sortKey ? (rf.sortDir === "asc" ? "▲" : "▼") : "";
+  });
+  document.getElementById("rapportsCount").textContent = `${rows.length} rapport(s) affiché(s) sur ${rf.all.length}`;
   list.innerHTML = "";
-  rapports.forEach(r => {
-    const row = document.createElement("div");
-    row.className = "rapport-row";
-    const metaParts = [r.client, r.date_rapport, formatFileSize(r.taille_octets), formatRapportDate(r.created_at)].filter(Boolean);
-    row.innerHTML = `
-      <div class="rapport-main">
-        <div class="rapport-nom">${r.nom}</div>
-        <div class="rapport-meta">${metaParts.join(" · ")}</div>
-      </div>
-      <div class="rapport-actions">
-        <a class="btn btn-ghost btn-sm" href="${r.url}" download="${r.nom}" target="_blank" rel="noopener">⤓ Télécharger</a>
-        <button type="button" class="btn btn-danger-ghost btn-sm" data-id="${r.id}">Supprimer</button>
-      </div>
-    `;
-    row.querySelector("[data-id]").addEventListener("click", async () => {
+  if (!rows.length) {
+    list.innerHTML = `<tr><td colspan="5" class="modal-empty">${rf.all.length ? "Aucun rapport pour cette période / cette recherche." : "Aucun rapport enregistré pour l’instant — ils apparaîtront ici après chaque génération (Word, PDF ou envoi par email)."}</td></tr>`;
+    return;
+  }
+  rows.forEach(r => {
+    const d = rapportDate(r);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td class="rt-nom"><div class="rapport-nom">${escHtml(r.nom)}</div><div class="rapport-meta">${escHtml([formatFileSize(r.taille_octets), formatRapportDate(r.created_at)].filter(Boolean).join(" · "))}</div></td>
+      <td>${escHtml(r.technicien) || "<span class='rt-none'>—</span>"}</td>
+      <td class="rt-date">${d ? d.toLocaleDateString("fr-FR") : escHtml(r.date_rapport)}</td>
+      <td>${escHtml(r.client) || "<span class='rt-none'>—</span>"}</td>
+      <td class="rapport-actions">
+        <a class="btn btn-ghost btn-sm" href="${escHtml(r.url)}" download="${escHtml(r.nom)}" target="_blank" rel="noopener" title="Télécharger">⤓</a>
+        <button type="button" class="btn btn-danger-ghost btn-sm" title="Supprimer">🗑</button>
+      </td>`;
+    tr.querySelector("button").addEventListener("click", async () => {
       const ok = await confirmDialog("Supprimer ce rapport ?", `« ${r.nom} » sera définitivement supprimé pour tout le monde.`);
       if (!ok) return;
       await api(`/api/rapports/${r.id}`, { method: "DELETE" });
       renderRapportsList();
     });
-    list.appendChild(row);
+    list.appendChild(tr);
   });
 }
 
+async function renderRapportsList() {
+  renderRapportsStorage();
+  const list = document.getElementById("rapportsList");
+  list.innerHTML = '<tr><td colspan="5" class="modal-empty">Chargement…</td></tr>';
+  try {
+    rf.all = await api("/api/rapports");
+  } catch (err) {
+    list.innerHTML = `<tr><td colspan="5" class="modal-empty">Impossible de charger la liste : ${escHtml(err.message)}</td></tr>`;
+    return;
+  }
+  rapportsApplyView();
+}
+
+document.querySelectorAll(".rapports-table th[data-sort]").forEach(th => th.addEventListener("click", () => {
+  const k = th.dataset.sort;
+  if (rf.sortKey === k) rf.sortDir = rf.sortDir === "asc" ? "desc" : "asc";
+  else { rf.sortKey = k; rf.sortDir = k === "date" ? "desc" : "asc"; }
+  rapportsApplyView();
+}));
+document.getElementById("rfSearch").addEventListener("input", e => { rf.q = e.target.value; rapportsApplyView(); });
+document.getElementById("rfMode").addEventListener("change", e => { rf.mode = e.target.value; rapportsApplyView(); });
+document.getElementById("rfPrev").addEventListener("click", () => { rfShift(-1); rapportsApplyView(); });
+document.getElementById("rfNext").addEventListener("click", () => { rfShift(1); rapportsApplyView(); });
+document.getElementById("rfToday").addEventListener("click", () => { rf.anchor = new Date(); rapportsApplyView(); });
+
 document.getElementById("btnMesRapports").addEventListener("click", () => {
+  rf.anchor = new Date();
   openModal("modalRapports");
   renderRapportsList();
 });

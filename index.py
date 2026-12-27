@@ -295,6 +295,7 @@ _POSTGRES_SCHEMA_STATEMENTS = [
         created_at TIMESTAMPTZ DEFAULT now()
     );
     """,
+    "ALTER TABLE rapports ADD COLUMN IF NOT EXISTS technicien TEXT;",
     "CREATE INDEX IF NOT EXISTS idx_clients_user ON clients(user_id);",
     "CREATE INDEX IF NOT EXISTS idx_sites_client ON sites(client_id);",
     "CREATE INDEX IF NOT EXISTS idx_techniciens_user ON techniciens(user_id);",
@@ -344,6 +345,10 @@ def _ensure_sqlite_schema():
         conn.executescript(_SQLITE_SCHEMA)
         try:  # migration des bases existantes
             conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'mounier'")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            conn.execute("ALTER TABLE rapports ADD COLUMN technicien TEXT")
         except sqlite3.OperationalError:
             pass
         conn.commit()
@@ -639,9 +644,10 @@ def save_generated_report(user_id, filename, payload, file_bytes,
     _ensure_postgres_rapports_table()
     url = blob_upload_bytes(file_bytes, filename, content_type)
     db_insert_returning_id(
-        "INSERT INTO rapports (user_id, nom, client, date_rapport, url, taille_octets) "
-        "VALUES (%s, %s, %s, %s, %s, %s)",
+        "INSERT INTO rapports (user_id, nom, client, technicien, date_rapport, url, taille_octets) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
         (user_id, filename, (payload.get("client") or "").strip(),
+         (payload.get("technicien") or "").strip(),
          (payload.get("date") or "").strip(), url, len(file_bytes)),
     )
 
@@ -3007,7 +3013,7 @@ def list_rapports():
     # Historique partagé : tous les rapports générés par n'importe quel
     # compte, visibles par tout le monde (plus seulement les siens).
     return jsonify(db_fetchall(
-        "SELECT id, nom, client, date_rapport, url, taille_octets, created_at "
+        "SELECT id, nom, client, technicien, date_rapport, url, taille_octets, created_at "
         "FROM rapports ORDER BY created_at DESC, id DESC"
     ))
 

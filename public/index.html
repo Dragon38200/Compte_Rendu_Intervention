@@ -618,7 +618,35 @@
   <div class="modal-body">
     <p class="modal-hint">Chaque rapport Word généré est automatiquement enregistré ici — pratique pour le retrouver sans avoir à le regénérer.</p>
     <div class="storage-summary" id="rapportsStorage"></div>
-    <div class="modal-list modal-list-full" id="rapportsList"></div>
+    <div class="rapports-filters">
+      <input type="search" id="rfSearch" placeholder="🔎 Rechercher (client, technicien, nom…)">
+      <div class="rf-window">
+        <select id="rfMode" title="Fenêtre de dates">
+          <option value="all">Toutes les dates</option>
+          <option value="day">Jour</option>
+          <option value="week">Semaine</option>
+          <option value="month" selected>Mois</option>
+          <option value="year">Année</option>
+        </select>
+        <button type="button" class="btn btn-ghost btn-sm" id="rfPrev" title="Période précédente">◀</button>
+        <span id="rfLabel" class="rf-label"></span>
+        <button type="button" class="btn btn-ghost btn-sm" id="rfNext" title="Période suivante">▶</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="rfToday">Aujourd'hui</button>
+      </div>
+    </div>
+    <div class="rapports-count" id="rapportsCount"></div>
+    <div class="rapports-table-wrap">
+      <table class="rapports-table">
+        <thead><tr>
+          <th data-sort="nom">Rapport <span class="sort-ind"></span></th>
+          <th data-sort="technicien">Technicien <span class="sort-ind"></span></th>
+          <th data-sort="date">Date <span class="sort-ind"></span></th>
+          <th data-sort="client">Client <span class="sort-ind"></span></th>
+          <th></th>
+        </tr></thead>
+        <tbody id="rapportsList"></tbody>
+      </table>
+    </div>
   </div>
 </div>
 

@@ -808,3 +808,24 @@ label.checkbox-inline input[type="checkbox"] {
 .draft-row-txt strong { word-break: break-word; }
 .draft-row-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 #modalDrafts .hint { font-size: 12px; color: var(--text-muted); }
+
+/* Liste des rapports : filtres + tableau triable */
+#modalRapports { width: min(980px, 95vw); }
+.rapports-filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.rapports-filters input[type=search] { flex: 1 1 220px; min-width: 0; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--border-soft, rgba(128,128,128,.35)); background: transparent; color: var(--text); font-size: 13px; }
+.rf-window { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rf-window select { padding: 7px 8px; border-radius: 8px; border: 1px solid var(--border-soft, rgba(128,128,128,.35)); background: transparent; color: var(--text); font-size: 13px; }
+.rf-label { min-width: 160px; text-align: center; font-weight: 600; font-size: 13px; }
+.rapports-count { font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
+.rapports-table-wrap { overflow-x: auto; }
+.rapports-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rapports-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted);
+  padding: 6px 8px; border-bottom: 1px solid var(--border-soft, rgba(128,128,128,.35)); white-space: nowrap; }
+.rapports-table th[data-sort] { cursor: pointer; user-select: none; }
+.rapports-table th[data-sort]:hover { color: var(--text); }
+.rapports-table td { padding: 8px; border-bottom: 1px solid var(--border-soft, rgba(128,128,128,.2)); vertical-align: top; }
+.rapports-table .rt-date { white-space: nowrap; }
+.rapports-table .rt-none { color: var(--text-muted); }
+.rapports-table .rapport-actions { white-space: nowrap; }
+.rapports-table td.modal-empty { text-align: center; padding: 18px; }
