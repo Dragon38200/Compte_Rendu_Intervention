@@ -2505,6 +2505,11 @@ async function renderRapportsList() {
   list.innerHTML = '<tr><td colspan="5" class="modal-empty">Chargement…</td></tr>';
   try {
     rf.all = await api("/api/rapports");
+    // Anciens rapports : le serveur retrouve le technicien par lots, on relit tant qu'il en reste.
+    for (let i = 0; i < 6 && rf.all.some(r => r.technicien == null); i++) {
+      rapportsApplyView();
+      rf.all = await api("/api/rapports");
+    }
   } catch (err) {
     list.innerHTML = `<tr><td colspan="5" class="modal-empty">Impossible de charger la liste : ${escHtml(err.message)}</td></tr>`;
     return;

@@ -3007,9 +3007,53 @@ def delete_logo(logo_id):
     return jsonify({"ok": True})
 
 
+def _extract_technicien(data, is_pdf):
+    """Retrouve le nom du technicien dans un rapport déjà généré (ligne « Technicien : … »)."""
+    try:
+        if is_pdf:
+            from pypdf import PdfReader
+            text = "\n".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages[:2])
+            m = re.search(r"Technicien\s*:\s*([^\n]+)", text)
+            return (m.group(1).strip() if m else "")[:120]
+        doc = Document(io.BytesIO(data))
+        for table in doc.tables:
+            for row in table.rows:
+                cells = [c.text.strip() for c in row.cells]
+                for i, t in enumerate(cells[:-1]):
+                    if re.fullmatch(r"Technicien\s*:?", t, re.I) and cells[i + 1] and cells[i + 1] != t:
+                        return cells[i + 1][:120]
+    except Exception as e:
+        print(f"Avertissement : technicien non retrouvé ({e})")
+    return ""
+
+
+def _backfill_techniciens(limit=10):
+    """Rapports générés avant l'enregistrement du technicien : on le relit dans le fichier (par lots)."""
+    rows = db_fetchall("SELECT id, nom, url FROM rapports WHERE technicien IS NULL ORDER BY id DESC LIMIT %s", (limit,))
+    for r in rows:
+        value = ""
+        try:
+            url = r["url"] or ""
+            if url.startswith("/local-blob/"):
+                data = blob_read_local(url.rsplit("/", 1)[-1])
+            else:
+                resp = requests.get(url, timeout=8)
+                resp.raise_for_status()
+                data = resp.content
+            if data:
+                value = _extract_technicien(data, (r["nom"] or url).lower().endswith(".pdf"))
+        except Exception as e:
+            print(f"Avertissement : rapport {r.get('id')} illisible pour le technicien ({e})")
+        db_execute("UPDATE rapports SET technicien = %s WHERE id = %s", (value, r["id"]))
+
+
 @app.get("/api/rapports")
 @login_required
 def list_rapports():
+    try:
+        _backfill_techniciens()
+    except Exception as e:
+        print(f"Avertissement : récupération des techniciens ignorée ({e})")
     # Historique partagé : tous les rapports générés par n'importe quel
     # compte, visibles par tout le monde (plus seulement les siens).
     return jsonify(db_fetchall(
