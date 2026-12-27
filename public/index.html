@@ -94,6 +94,7 @@
     </div>
     <div class="topbar-right">
       <a href="/admin.html" class="btn btn-ghost btn-sm hidden" id="btnAdminLink" title="Gestion des utilisateurs">👥 Utilisateurs</a>
+      <button type="button" class="btn btn-ghost btn-sm" id="btnDrafts" title="Rapports commencés, non générés">📝 Mes brouillons</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btnMesRapports">📂 Tous les rapports</button>
       <span id="draftIndicator" class="draft-indicator" title="Votre rapport en cours est enregistré automatiquement"></span>
       <span id="userEmail" class="user-email"></span>
@@ -427,6 +428,18 @@
 <!-- ======================= MODALES ======================= -->
 
 <div id="modalBackdrop" class="modal-backdrop hidden"></div>
+
+<!-- Mes brouillons -->
+<div id="modalDrafts" class="modal hidden">
+  <div class="modal-header"><h3>Mes brouillons</h3><button class="modal-close" data-close>✕</button></div>
+  <div class="modal-body">
+    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap">
+      <div id="draftsInfo" class="hint"></div>
+      <button type="button" class="btn btn-primary btn-sm" id="btnNewDraft">➕ Nouveau rapport</button>
+    </div>
+    <div id="draftsList"></div>
+  </div>
+</div>
 
 <!-- Recherche d'adresse -->
 <div id="modalAddress" class="modal hidden">

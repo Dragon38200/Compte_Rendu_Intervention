@@ -1360,6 +1360,7 @@ async function generateReportFile({ endpoint, extension, statusVerb }) {
     } else {
       setStatus(`Rapport ${extension.toUpperCase()} généré avec succès`, "success");
     }
+    markDraftGenerated();
   } catch (err) {
     setStatus(`Échec : ${err.message}`, "error");
   }
@@ -1425,6 +1426,7 @@ document.getElementById("btnEmailSend").addEventListener("click", async () => {
     }
 
     closeAllModals();
+    markDraftGenerated();
     if (data.save_warning) {
       setStatus(`Rapport envoyé à ${data.sent_to}, mais pas enregistré dans "Tous les rapports" : ${data.save_warning}`, "error");
     } else {
@@ -1448,7 +1450,13 @@ document.getElementById("btnReset").addEventListener("click", async () => {
     "Tous les champs, photos, textes, le logo client et les signatures en cours seront effacés. Cette action est irréversible."
   );
   if (!ok) return;
+  resetReportForm();
+  await discardDraft();
+  setStatus("Formulaire réinitialisé", "info");
+});
 
+// Remet le formulaire du rapport à zéro (sans toucher aux brouillons enregistrés).
+function resetReportForm() {
   ["fFolder", "fTechnicien", "fClient", "fSite", "fAdresse", "fContact", "fEquipement", "fSerie", "fObservations"]
     .forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("fIncludeMap").checked = false;
@@ -1473,10 +1481,7 @@ document.getElementById("btnReset").addEventListener("click", async () => {
     client: { nom: "", dataUrl: null },
     exterieur: { nom: "", dataUrl: null },
   };
-
-  await discardDraft();
-  setStatus("Formulaire réinitialisé", "info");
-});
+}
 
 /* ===================================================================== */
 /*  Modales génériques                                                   */
@@ -1644,7 +1649,7 @@ function getDemandePayload() {
 // signatures, logo) : il le retrouve tel quel plusieurs heures plus tard, même depuis un autre appareil.
 const DRAFT_TEXT_FIELDS = ["fFolder", "fTechnicien", "fClient", "fSite", "fAdresse", "fContact", "fEquipement", "fSerie", "fObservations"];
 const DRAFT_FIELDS = [...DRAFT_TEXT_FIELDS, "fDate", "fFilename"];
-let draftLastJson = "", draftBusy = false, draftTimerStarted = false;
+let draftLastJson = "", draftBusy = false, draftTimerStarted = false, draftId = null;
 
 function draftSetIndicator(text, kind) {
   const el = document.getElementById("draftIndicator");
@@ -1700,18 +1705,27 @@ async function draftTick() {
   draftBusy = true;
   try {
     if (!draftHasContent()) {
-      if (draftLastJson) { await api("/api/draft", { method: "DELETE" }); draftLastJson = ""; draftSetIndicator("", ""); }
+      if (draftLastJson && draftId) { await api(`/api/drafts/${draftId}`, { method: "DELETE" }); }
+      if (draftLastJson) { draftLastJson = ""; draftId = null; draftSetIndicator("", ""); refreshDraftCount(); }
       return;
     }
     await draftSyncUploads();
     const json = JSON.stringify(serializeDraft());
     if (json === draftLastJson) return;
     draftSetIndicator("⏳ Enregistrement du brouillon…", "");
-    await api("/api/draft", { method: "PUT", body: JSON.stringify({ draft: JSON.parse(json) }) });
+    if (draftId) {
+      await api(`/api/drafts/${draftId}`, { method: "PUT", body: JSON.stringify({ draft: JSON.parse(json) }) });
+    } else {
+      const r = await api("/api/drafts", { method: "POST", body: JSON.stringify({ draft: JSON.parse(json) }) });
+      draftId = r.id;
+      setDraftCount(r.pending);
+      if (r.alert_sent) setStatus("Vous avez plus de 5 rapports non générés : un e-mail de rappel vous a été envoyé.", "info");
+    }
     draftLastJson = json;
     draftSetIndicator(`💾 Brouillon enregistré à ${draftClock()}`, "ok");
   } catch (e) {
     draftSetIndicator("⚠️ Brouillon non enregistré", "warn");
+    if (/Limite de/.test(e.message || "")) setStatus(e.message, "error");
   } finally { draftBusy = false; }
 }
 
@@ -1724,9 +1738,25 @@ function startDraftAutosave() {
 }
 
 async function discardDraft() {
-  draftLastJson = "";
+  const id = draftId;
+  draftLastJson = ""; draftId = null;
   draftSetIndicator("", "");
-  try { await api("/api/draft", { method: "DELETE" }); } catch (_) {}
+  if (id) { try { await api(`/api/drafts/${id}`, { method: "DELETE" }); } catch (_) {} }
+  refreshDraftCount();
+}
+
+// Le rapport vient d'être généré / envoyé : son brouillon ne compte plus comme « non généré ».
+async function markDraftGenerated() {
+  if (!draftId) return;
+  try { const r = await api(`/api/drafts/${draftId}/generated`, { method: "POST" }); setDraftCount(r.pending); } catch (_) {}
+}
+
+function setDraftCount(n) {
+  const b = document.getElementById("btnDrafts");
+  if (b) b.textContent = `📝 Mes brouillons${n ? " (" + n + ")" : ""}`;
+}
+async function refreshDraftCount() {
+  try { const r = await api("/api/drafts"); setDraftCount(r.pending); return r; } catch (_) { return null; }
 }
 
 function applyDraft(d) {
@@ -1761,9 +1791,14 @@ function applyDraft(d) {
 
 async function restoreDraft() {
   try {
-    const r = await api("/api/draft");
+    const list = await api("/api/drafts");
+    setDraftCount(list.pending);
+    const last = list.items.find(i => !i.genere);
+    if (!last) return;
+    const r = await api(`/api/drafts/${last.id}`);
     if (!r.draft) return;
     applyDraft(r.draft);
+    draftId = last.id;
     draftLastJson = JSON.stringify(serializeDraft());
     const when = r.updated_at ? formatRapportDate(r.updated_at) : "";
     draftSetIndicator(`📝 Brouillon repris${when ? " (enregistré le " + when + ")" : ""}`, "ok");
@@ -2443,3 +2478,75 @@ renderGallery();
     });
   } catch (_) { /* hors ligne : on garde l'affichage par défaut */ }
 })();
+
+
+/* ===================================================================== */
+/*  Mes brouillons : liste des rapports commencés mais non générés        */
+/* ===================================================================== */
+const fmtKo = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " Mo" : Math.max(1, Math.round(n / 1024)) + " Ko";
+
+async function switchToDraft(id) {
+  await draftTick();                       // enregistre d'abord le rapport en cours
+  const r = await api(`/api/drafts/${id}`);
+  if (!r.draft) throw new Error("Brouillon vide.");
+  resetReportForm();
+  applyDraft(r.draft);
+  draftId = id;
+  draftLastJson = JSON.stringify(serializeDraft());
+  draftSetIndicator(`📝 Brouillon ouvert (enregistré le ${formatRapportDate(r.updated_at)})`, "ok");
+}
+
+async function renderDraftsModal() {
+  const box = document.getElementById("draftsList");
+  const info = document.getElementById("draftsInfo");
+  box.textContent = "Chargement…";
+  let r;
+  try { r = await api("/api/drafts"); } catch (e) { box.textContent = e.message; return; }
+  setDraftCount(r.pending);
+  info.textContent = `${r.pending} rapport(s) non généré(s) sur ${r.max} autorisés. Un e-mail de rappel est envoyé au-delà de ${r.alert_threshold}.`
+    + ` Les brouillons inactifs depuis 90 jours sont supprimés.`;
+  box.innerHTML = "";
+  if (!r.items.length) { box.textContent = "Aucun brouillon. Les rapports que vous commencez sont enregistrés automatiquement ici."; return; }
+  r.items.forEach((it) => {
+    const row = document.createElement("div");
+    row.className = "draft-row" + (it.id === draftId ? " current" : "") + (it.genere ? " done" : "");
+    const txt = document.createElement("div");
+    txt.className = "draft-row-txt";
+    const t = document.createElement("strong"); t.textContent = it.titre;
+    const m = document.createElement("div"); m.className = "hint";
+    m.textContent = `${formatRapportDate(it.updated_at)} · ${fmtKo(it.taille)}`
+      + (it.id === draftId ? " · en cours d'édition" : "") + (it.genere ? " · ✅ généré" : "");
+    txt.append(t, m);
+    const acts = document.createElement("div"); acts.className = "draft-row-acts";
+    const mk = (label, fn, cls = "btn-ghost") => {
+      const b = document.createElement("button"); b.type = "button"; b.className = `btn ${cls} btn-sm`; b.textContent = label;
+      b.addEventListener("click", async () => { b.disabled = true; try { await fn(); } catch (e) { setStatus(e.message, "error"); } b.disabled = false; });
+      return b;
+    };
+    acts.append(
+      mk("Ouvrir", async () => { await switchToDraft(it.id); closeAllModals(); setStatus("Brouillon ouvert.", "success"); }, "btn-primary"),
+      mk("Dupliquer", async () => { await draftTick(); const d = await api(`/api/drafts/${it.id}/duplicate`, { method: "POST" }); if (d.alert_sent) setStatus("Plus de 5 rapports non générés : un e-mail de rappel vous a été envoyé.", "info"); await renderDraftsModal(); }),
+      mk("Supprimer", async () => {
+        if (!(await confirmDialog("Supprimer ce brouillon ?", `« ${it.titre} » sera définitivement supprimé.`))) return;
+        if (it.id === draftId) { await discardDraft(); resetReportForm(); } else { await api(`/api/drafts/${it.id}`, { method: "DELETE" }); }
+        await renderDraftsModal();
+      }, "btn-danger-ghost"),
+    );
+    row.append(txt, acts);
+    box.appendChild(row);
+  });
+}
+
+document.getElementById("btnDrafts").addEventListener("click", async () => {
+  await draftTick();
+  openModal("modalDrafts");
+  renderDraftsModal();
+});
+document.getElementById("btnNewDraft").addEventListener("click", async () => {
+  await draftTick();
+  resetReportForm();
+  draftId = null; draftLastJson = "";
+  draftSetIndicator("", "");
+  closeAllModals();
+  setStatus("Nouveau rapport vierge. Le précédent reste dans « Mes brouillons ».", "success");
+});

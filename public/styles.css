@@ -798,3 +798,13 @@ label.checkbox-inline input[type="checkbox"] {
 #modalAddress .modal-list { max-height: 45vh; overflow-y: auto; }
 #modalAddress .modal-list-item { cursor: pointer; padding: 10px 12px; }
 #modalAddress a.hint { color: var(--accent, #38BDF8); text-decoration: underline; }
+
+/* Mes brouillons */
+.draft-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  padding: 10px 12px; border: 1px solid var(--border-soft, rgba(128,128,128,.3)); border-radius: 10px; margin-bottom: 8px; }
+.draft-row.current { border-color: #38BDF8; }
+.draft-row.done { opacity: .65; }
+.draft-row-txt { min-width: 0; flex: 1 1 200px; }
+.draft-row-txt strong { word-break: break-word; }
+.draft-row-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+#modalDrafts .hint { font-size: 12px; color: var(--text-muted); }

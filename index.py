@@ -18,6 +18,7 @@ garanti de déployer intégralement.
 import os
 import sys
 import io
+from datetime import datetime, timezone
 import json
 import time
 import copy
@@ -105,6 +106,22 @@ CREATE TABLE IF NOT EXISTS email_modeles (
     subject TEXT,
     body TEXT,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS rapports_brouillons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    titre TEXT NOT NULL DEFAULT '',
+    template TEXT NOT NULL DEFAULT 'intervention',
+    data TEXT NOT NULL DEFAULT '{}',
+    taille INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    genere_le TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_rapports_brouillons_user ON rapports_brouillons(user_id);
+CREATE TABLE IF NOT EXISTS alertes_brouillons (
+    user_id INTEGER PRIMARY KEY,
+    last_sent TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS demandes_materiel (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -195,6 +212,26 @@ _POSTGRES_SCHEMA_STATEMENTS = [
         user_id INTEGER PRIMARY KEY,
         data TEXT NOT NULL DEFAULT '{}',
         updated_at TIMESTAMPTZ DEFAULT now()
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS rapports_brouillons (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        titre TEXT NOT NULL DEFAULT '',
+        template TEXT NOT NULL DEFAULT 'intervention',
+        data TEXT NOT NULL DEFAULT '{}',
+        taille INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ DEFAULT now(),
+        updated_at TIMESTAMPTZ DEFAULT now(),
+        genere_le TIMESTAMPTZ
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_rapports_brouillons_user ON rapports_brouillons(user_id);",
+    """
+    CREATE TABLE IF NOT EXISTS alertes_brouillons (
+        user_id INTEGER PRIMARY KEY,
+        last_sent TIMESTAMPTZ DEFAULT now()
     );
     """,
     """
@@ -736,9 +773,10 @@ def _send_via_gmail(to_email, subject, body_text, attachment_bytes, attachment_f
         msg["Cc"] = ", ".join(cc)
     msg["Subject"] = subject
     msg.set_content(body_text)
-    maintype, _, subtype = (attachment_mimetype or "application/octet-stream").partition("/")
-    msg.add_attachment(attachment_bytes, maintype=maintype or "application", subtype=subtype or "octet-stream",
-                       filename=attachment_filename)
+    if attachment_bytes is not None:
+        maintype, _, subtype = (attachment_mimetype or "application/octet-stream").partition("/")
+        msg.add_attachment(attachment_bytes, maintype=maintype or "application", subtype=subtype or "octet-stream",
+                           filename=attachment_filename)
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as smtp:
             smtp.login(GMAIL_USER, GMAIL_APP_PASSWORD)
@@ -783,10 +821,10 @@ def send_email_with_attachment(to_email, subject, body_text, attachment_bytes, a
             **({"cc": list(cc)} if cc else {}),
             "subject": subject,
             "html": body_text.replace("\n", "<br>"),
-            "attachments": [{
+            **({"attachments": [{
                 "filename": attachment_filename,
                 "content": base64.b64encode(attachment_bytes).decode("ascii"),
-            }],
+            }]} if attachment_bytes is not None else {}),
         },
         timeout=30,
     )
@@ -2992,12 +3030,159 @@ DRAFT_MAX_BYTES = 1_500_000       # JSON du brouillon (les photos sont envoyées
 DRAFT_PHOTO_MAX_BYTES = int(4.3 * 1024 * 1024)
 
 
-@app.get("/api/draft")
+DRAFT_MAX_PER_USER = 20            # brouillons non générés par technicien
+DRAFT_ALERT_THRESHOLD = 5          # au-delà : e-mail d'avertissement au technicien
+DRAFT_ALERT_REPEAT_DAYS = 7        # rappel au plus une fois par semaine
+DRAFT_PURGE_DAYS = 90              # brouillon non touché depuis N jours : supprimé
+DRAFT_PURGE_GENERATED_DAYS = 14    # brouillon déjà généré : supprimé après N jours
+
+
+def _draft_title(data, template):
+    f = (data or {}).get("fields") or {}
+    who = " — ".join(x.strip() for x in (f.get("fClient") or "", f.get("fSite") or f.get("fEquipement") or "") if x and x.strip())
+    label = (REPORT_TEMPLATES.get(template) or {}).get("label", "Rapport")
+    return (who or "Sans titre")[:120] + f" ({label})"
+
+
+def _draft_purge(user_id):
+    """Nettoyage paresseux des vieux brouillons de l'utilisateur."""
+    try:
+        for row in db_fetchall("SELECT id, updated_at, genere_le FROM rapports_brouillons WHERE user_id = %s", (user_id,)):
+            age = _age_days(row.get("updated_at"))
+            if age is None:
+                continue
+            if age > DRAFT_PURGE_DAYS or (row.get("genere_le") and age > DRAFT_PURGE_GENERATED_DAYS):
+                db_execute("DELETE FROM rapports_brouillons WHERE id = %s AND user_id = %s", (row["id"], user_id))
+    except Exception as e:
+        print(f"Avertissement : purge des brouillons ignorée ({e})")
+
+
+def _age_days(value):
+    if not value:
+        return None
+    try:
+        if isinstance(value, str):
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00").replace(" ", "T"))
+        else:
+            dt = value
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt).total_seconds() / 86400.0
+    except Exception:
+        return None
+
+
+def _draft_count(user_id):
+    row = db_fetchone("SELECT COUNT(*) AS n FROM rapports_brouillons WHERE user_id = %s AND genere_le IS NULL", (user_id,))
+    return int((row or {}).get("n") or 0)
+
+
+def _check_draft_alert(user_id, send=True):
+    """Plus de 5 rapports non générés → e-mail d'avertissement au technicien (au plus 1 par semaine)."""
+    try:
+        n = _draft_count(user_id)
+        if n <= DRAFT_ALERT_THRESHOLD:
+            db_execute("DELETE FROM alertes_brouillons WHERE user_id = %s", (user_id,))   # ré-armé pour la prochaine fois
+            return False
+        if not send:
+            return False
+        last = db_fetchone("SELECT last_sent FROM alertes_brouillons WHERE user_id = %s", (user_id,))
+        age = _age_days((last or {}).get("last_sent")) if last else None
+        if last and age is not None and age < DRAFT_ALERT_REPEAT_DAYS:
+            return False
+        if not ((GMAIL_USER and GMAIL_APP_PASSWORD) or RESEND_API_KEY):
+            return False
+        user = db_fetchone("SELECT email FROM users WHERE id = %s", (user_id,)) or {}
+        email = (user.get("email") or "").strip()
+        if "@" not in email:
+            return False
+        rows = db_fetchall("SELECT titre, updated_at FROM rapports_brouillons WHERE user_id = %s AND genere_le IS NULL "
+                           "ORDER BY updated_at ASC", (user_id,))
+        lines = [f"  - {r['titre']} (modifié le {str(r['updated_at'])[:10]})" for r in rows]
+        body = (
+            "Bonjour,\n\n"
+            f"Vous avez actuellement {n} rapports commencés mais non générés (seuil d'alerte : {DRAFT_ALERT_THRESHOLD}) :\n\n"
+            + "\n".join(lines) + "\n\n"
+            "Pensez à les terminer et à les générer (Word ou PDF), ou à supprimer ceux qui ne sont plus utiles, "
+            f"depuis le bouton « Mes brouillons » de l'application. Les brouillons sont supprimés automatiquement après {DRAFT_PURGE_DAYS} jours "
+            f"sans modification, et vous êtes limité à {DRAFT_MAX_PER_USER} brouillons.\n\n"
+            "Cordialement,\nMounier SAS — Rapports d'intervention"
+        )
+        send_email_with_attachment(email, f"{n} rapports non générés en attente", body, None, None, None)
+        db_execute("DELETE FROM alertes_brouillons WHERE user_id = %s", (user_id,))
+        db_execute("INSERT INTO alertes_brouillons (user_id) VALUES (%s)", (user_id,))
+        return True
+    except Exception as e:
+        print(f"Avertissement : e-mail d'alerte des brouillons non envoyé ({e})")
+        return False
+
+
+def _migrate_old_draft(user_id):
+    """Ancien brouillon unique (table `brouillons`) → premier brouillon de la nouvelle liste."""
+    try:
+        old = db_fetchone("SELECT data FROM brouillons WHERE user_id = %s", (user_id,))
+        if not old:
+            return
+        data = json.loads(old.get("data") or "{}")
+        tpl = data.get("template") or DEFAULT_TEMPLATE_ID
+        raw = json.dumps(data, ensure_ascii=False)
+        db_insert_returning_id(
+            "INSERT INTO rapports_brouillons (user_id, titre, template, data, taille) VALUES (%s, %s, %s, %s, %s)",
+            (user_id, _draft_title(data, tpl), tpl, raw, len(raw)))
+        db_execute("DELETE FROM brouillons WHERE user_id = %s", (user_id,))
+    except Exception as e:
+        print(f"Avertissement : migration de l'ancien brouillon ignorée ({e})")
+
+
+def _draft_json_body():
+    raw = request.get_data(cache=True) or b""
+    if len(raw) > DRAFT_MAX_BYTES:
+        return None, (jsonify({"error": "Brouillon trop volumineux."}), 413)
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict) or not isinstance(body.get("draft"), dict):
+        return None, (jsonify({"error": "Brouillon invalide."}), 400)
+    return body["draft"], None
+
+
+@app.get("/api/drafts")
 @login_required
-def get_draft():
-    row = db_fetchone("SELECT data, updated_at FROM brouillons WHERE user_id = %s", (g.user_id,))
+def list_drafts():
+    _migrate_old_draft(g.user_id)
+    _draft_purge(g.user_id)
+    rows = db_fetchall("SELECT id, titre, template, taille, created_at, updated_at, genere_le FROM rapports_brouillons "
+                       "WHERE user_id = %s ORDER BY updated_at DESC", (g.user_id,))
+    items = [{"id": r["id"], "titre": r["titre"], "template": r["template"],
+              "template_label": (REPORT_TEMPLATES.get(r["template"]) or {}).get("label", r["template"]),
+              "taille": int(r.get("taille") or 0), "updated_at": str(r.get("updated_at") or ""),
+              "genere": bool(r.get("genere_le"))} for r in rows]
+    pending = sum(1 for i in items if not i["genere"])
+    return jsonify({"items": items, "pending": pending, "max": DRAFT_MAX_PER_USER,
+                    "alert_threshold": DRAFT_ALERT_THRESHOLD})
+
+
+@app.post("/api/drafts")
+@login_required
+def create_draft():
+    draft, err = _draft_json_body()
+    if err:
+        return err
+    if _draft_count(g.user_id) >= DRAFT_MAX_PER_USER:
+        return jsonify({"error": f"Limite de {DRAFT_MAX_PER_USER} brouillons atteinte : générez ou supprimez-en avant d'en commencer un autre."}), 409
+    tpl = draft.get("template") or DEFAULT_TEMPLATE_ID
+    raw = json.dumps(draft, ensure_ascii=False)
+    new_id = db_insert_returning_id(
+        "INSERT INTO rapports_brouillons (user_id, titre, template, data, taille) VALUES (%s, %s, %s, %s, %s)",
+        (g.user_id, _draft_title(draft, tpl), tpl, raw, len(raw)))
+    alert = _check_draft_alert(g.user_id)
+    return jsonify({"ok": True, "id": new_id, "pending": _draft_count(g.user_id), "alert_sent": alert}), 201
+
+
+@app.get("/api/drafts/<int:draft_id>")
+@login_required
+def get_draft_by_id(draft_id):
+    row = db_fetchone("SELECT data, updated_at FROM rapports_brouillons WHERE id = %s AND user_id = %s", (draft_id, g.user_id))
     if not row:
-        return jsonify({"draft": None})
+        return jsonify({"error": "Brouillon introuvable."}), 404
     try:
         draft = json.loads(row.get("data") or "null")
     except ValueError:
@@ -3005,29 +3190,54 @@ def get_draft():
     return jsonify({"draft": draft, "updated_at": str(row.get("updated_at") or "")})
 
 
-@app.put("/api/draft")
+@app.put("/api/drafts/<int:draft_id>")
 @login_required
-def put_draft():
-    raw = request.get_data(cache=True) or b""
-    if len(raw) > DRAFT_MAX_BYTES:
-        return jsonify({"error": "Brouillon trop volumineux."}), 413
-    body = request.get_json(force=True, silent=True)
-    if not isinstance(body, dict) or not isinstance(body.get("draft"), dict):
-        return jsonify({"error": "Brouillon invalide."}), 400
-    data = json.dumps(body["draft"], ensure_ascii=False)
-    db_execute(
-        "INSERT INTO brouillons (user_id, data, updated_at) VALUES (%s, %s, CURRENT_TIMESTAMP) "
-        "ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = CURRENT_TIMESTAMP",
-        (g.user_id, data))
-    row = db_fetchone("SELECT updated_at FROM brouillons WHERE user_id = %s", (g.user_id,))
-    return jsonify({"ok": True, "updated_at": str((row or {}).get("updated_at") or "")})
-
-
-@app.delete("/api/draft")
-@login_required
-def delete_draft():
-    db_execute("DELETE FROM brouillons WHERE user_id = %s", (g.user_id,))
+def update_draft(draft_id):
+    draft, err = _draft_json_body()
+    if err:
+        return err
+    if not db_fetchone("SELECT id FROM rapports_brouillons WHERE id = %s AND user_id = %s", (draft_id, g.user_id)):
+        return jsonify({"error": "Brouillon introuvable."}), 404
+    tpl = draft.get("template") or DEFAULT_TEMPLATE_ID
+    raw = json.dumps(draft, ensure_ascii=False)
+    db_execute("UPDATE rapports_brouillons SET titre = %s, template = %s, data = %s, taille = %s, "
+               "updated_at = CURRENT_TIMESTAMP WHERE id = %s AND user_id = %s",
+               (_draft_title(draft, tpl), tpl, raw, len(raw), draft_id, g.user_id))
     return jsonify({"ok": True})
+
+
+@app.delete("/api/drafts/<int:draft_id>")
+@login_required
+def delete_draft_by_id(draft_id):
+    db_execute("DELETE FROM rapports_brouillons WHERE id = %s AND user_id = %s", (draft_id, g.user_id))
+    _check_draft_alert(g.user_id, send=False)      # remet l'alerte à zéro si on repasse sous le seuil
+    return jsonify({"ok": True, "pending": _draft_count(g.user_id)})
+
+
+@app.post("/api/drafts/<int:draft_id>/duplicate")
+@login_required
+def duplicate_draft(draft_id):
+    row = db_fetchone("SELECT titre, template, data, taille FROM rapports_brouillons WHERE id = %s AND user_id = %s",
+                      (draft_id, g.user_id))
+    if not row:
+        return jsonify({"error": "Brouillon introuvable."}), 404
+    if _draft_count(g.user_id) >= DRAFT_MAX_PER_USER:
+        return jsonify({"error": f"Limite de {DRAFT_MAX_PER_USER} brouillons atteinte."}), 409
+    new_id = db_insert_returning_id(
+        "INSERT INTO rapports_brouillons (user_id, titre, template, data, taille) VALUES (%s, %s, %s, %s, %s)",
+        (g.user_id, (row["titre"] + " — copie")[:140], row["template"], row["data"], row["taille"]))
+    alert = _check_draft_alert(g.user_id)
+    return jsonify({"ok": True, "id": new_id, "alert_sent": alert}), 201
+
+
+@app.post("/api/drafts/<int:draft_id>/generated")
+@login_required
+def mark_draft_generated(draft_id):
+    """Le rapport a été généré (Word / PDF / e-mail) : le brouillon ne compte plus comme « non généré »."""
+    db_execute("UPDATE rapports_brouillons SET genere_le = CURRENT_TIMESTAMP WHERE id = %s AND user_id = %s",
+               (draft_id, g.user_id))
+    _check_draft_alert(g.user_id, send=False)
+    return jsonify({"ok": True, "pending": _draft_count(g.user_id)})
 
 
 @app.post("/api/draft/photo")

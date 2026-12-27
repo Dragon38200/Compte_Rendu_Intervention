@@ -117,3 +117,21 @@ CREATE TABLE IF NOT EXISTS email_modeles (
     body TEXT,
     updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Brouillons de rapports (plusieurs par technicien, non générés)
+CREATE TABLE IF NOT EXISTS rapports_brouillons (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    titre TEXT NOT NULL DEFAULT '',
+    template TEXT NOT NULL DEFAULT 'intervention',
+    data TEXT NOT NULL DEFAULT '{}',
+    taille INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT now(),
+    updated_at TIMESTAMPTZ DEFAULT now(),
+    genere_le TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_rapports_brouillons_user ON rapports_brouillons(user_id);
+CREATE TABLE IF NOT EXISTS alertes_brouillons (
+    user_id INTEGER PRIMARY KEY,
+    last_sent TIMESTAMPTZ DEFAULT now()
+);
