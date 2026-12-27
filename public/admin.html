@@ -249,5 +249,20 @@
   </div>
 
   <script src="admin.js"></script>
+  <footer class="app-version" style="padding:18px 16px;font-size:12px;color:var(--text-muted);text-align:center">
+    <span class="av-version">Version —</span> · <span class="av-date"></span>
+    — © <span class="av-year">2026</span> Mounier SAS — Tous droits réservés
+  </footer>
+  <script>
+  (async () => {
+    try {
+      const v = await (await fetch("version.json", { cache: "no-store" })).json();
+      const d = new Date(v.date + "T12:00:00");
+      document.querySelector(".av-version").textContent = "Version " + v.version;
+      document.querySelector(".av-date").textContent = "mise à jour du " + d.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
+      document.querySelector(".av-year").textContent = d.getFullYear();
+    } catch (_) {}
+  })();
+  </script>
 </body>
 </html>
