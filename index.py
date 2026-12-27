@@ -3504,9 +3504,7 @@ def send_report_email():
         return jsonify({"error": "20 destinataires maximum."}), 400
     email_to = ", ".join(recipients)
 
-    email_format = (request.form.get("email_format") or "docx").strip().lower()
-    if email_format not in ("docx", "pdf"):
-        email_format = "docx"
+    email_format = "docx"   # l'e-mail joint toujours la version Word, identique à « Générer le rapport »
 
     photos = []
     i = 0

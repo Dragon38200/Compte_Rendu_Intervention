@@ -1399,7 +1399,6 @@ document.getElementById("btnEmailSend").addEventListener("click", async () => {
     emailError.classList.remove("hidden");
     return;
   }
-  const emailFormat = document.getElementById("emailFormat").value;
 
   const btn = document.getElementById("btnEmailSend");
   btn.disabled = true;
@@ -1417,7 +1416,7 @@ document.getElementById("btnEmailSend").addEventListener("click", async () => {
 
     fd.append("email_to", emailTo);
     fd.append("email_to_more", emailToMore);
-    fd.append("email_format", emailFormat);
+    fd.append("email_format", "docx");   // toujours la version Word
 
     const resp = await fetch("/api/send-report-email", { method: "POST", credentials: "same-origin", body: fd });
     const data = await resp.json().catch(() => ({}));

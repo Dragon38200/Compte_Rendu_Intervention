@@ -600,13 +600,9 @@
       <label>AUTRE(S) DESTINATAIRE(S) <span style="font-weight:400;text-transform:none">(facultatif — séparés par « ; » ou « , »)</span></label>
       <input type="text" id="emailToMore" placeholder="collegue@exemple.fr ; autre@exemple.fr">
     </div>
-    <div class="field">
-      <label>FORMAT</label>
-      <select id="emailFormat">
-        <option value="docx">Word (.docx)</option>
-        <option value="pdf">PDF</option>
-      </select>
-    </div>
+    <p class="hint" style="font-size:12px;color:var(--text-muted);margin:0 0 10px">
+      Le rapport est généré automatiquement au format Word (.docx), identique à « Générer le rapport », puis joint à l'e-mail.
+    </p>
     <div id="emailError" class="auth-error hidden"></div>
     <button type="button" class="btn btn-accent btn-block" id="btnEmailSend">Envoyer</button>
   </div>
