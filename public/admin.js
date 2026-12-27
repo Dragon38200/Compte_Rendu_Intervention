@@ -210,6 +210,29 @@
     });
   }
 
+  // --- Stockage (% du quota) ---
+  function quotaCard(title, used, quota, source, extra) {
+    const pct = used != null && quota ? Math.min(100, used / quota * 100) : null;
+    const cls = pct == null ? "" : pct >= 90 ? "crit" : pct >= 70 ? "warn" : "";
+    const usedTxt = used == null ? "mesure indisponible" : formatBytes(used);
+    return `<div class="quota-card"><h4>${title}</h4>
+      <div class="quota-bar ${cls}"><span style="width:${pct == null ? 0 : pct.toFixed(1)}%"></span></div>
+      <div class="quota-line"><strong>${usedTxt}${quota ? " / " + formatBytes(quota) : ""}</strong>
+        <span>${pct == null ? "" : pct.toFixed(1).replace(".", ",") + " %"}</span></div>
+      ${quota && source === "defaut" ? '<div class="quota-note">Limite par défaut (non configurée).</div>' : ""}
+      ${extra ? '<div class="quota-note">' + extra + "</div>" : ""}</div>`;
+  }
+  async function loadStorage() {
+    const s = await api("/api/admin/storage");
+    const d = s.details;
+    document.getElementById("quota-grid").innerHTML =
+      quotaCard("📁 Fichiers (photos, logos, rapports) — Vercel Blob", s.blob.bytes, s.blob.quota, s.blob.quota_source,
+        (s.blob.measured ? `${s.blob.files} fichier(s) · ` : "Mesure réelle indisponible (jeton Blob absent). ") +
+        `dont rapports générés : ${formatBytes(d.rapports.bytes)} (${d.rapports.count})`) +
+      quotaCard("🗄️ Base de données", s.db.bytes, s.db.quota, s.db.quota_source,
+        `${d.brouillons.count} brouillon(s) : ${formatBytes(d.brouillons.bytes)} de données saisies`);
+  }
+
   // --- Fonds de page ---
   const fondsGrid = document.getElementById("fonds-grid");
   function renderFonds(fonds) {
@@ -319,6 +342,7 @@
     renderStats(stats);
     renderUsers(users);
     loadFonds().catch(() => {});
+    loadStorage().catch(() => {});
     loadEmailModels().catch(() => {});
   }
 

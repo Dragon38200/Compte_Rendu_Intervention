@@ -53,6 +53,16 @@
   .fond-part .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); margin-bottom: 4px; }
   .fond-part img { width: 100%; display: block; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
   .fond-part .acts { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  #admin-users-body select { min-width: 150px; }
+  .quota-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-bottom: 8px; }
+  .quota-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .quota-card h4 { margin: 0 0 8px; font-size: 13px; }
+  .quota-bar { height: 12px; border-radius: 99px; background: rgba(128,128,128,.25); overflow: hidden; }
+  .quota-bar > span { display: block; height: 100%; width: 0; background: #1F9D55; border-radius: 99px; transition: width .4s; }
+  .quota-bar.warn > span { background: #E8A317; }
+  .quota-bar.crit > span { background: #D93025; }
+  .quota-line { display: flex; justify-content: space-between; font-size: 12.5px; margin-top: 6px; gap: 8px; flex-wrap: wrap; }
+  .quota-note { font-size: 11.5px; color: var(--text-muted); margin-top: 6px; }
   .um-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
   .um-back.hidden { display: none; }
   .um-card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; width: 100%; max-width: 380px; }
@@ -181,6 +191,11 @@
 
     <div id="admin-stats" class="stats-grid"></div>
 
+    <h2 class="admin-section-title">Stockage</h2>
+    <div id="quota-grid" class="quota-grid"></div>
+    <p class="quota-note" style="margin:0 0 22px">Les limites sont celles de votre forfait ; ajustez-les avec les variables Vercel
+      <code>BLOB_QUOTA_MB</code> (fichiers, 1024 par défaut) et <code>DB_QUOTA_MB</code> (base de données, 512 par défaut).</p>
+
     <h2 class="admin-section-title">Utilisateurs</h2>
     <form id="user-create-form" class="user-form" autocomplete="off">
       <input type="email" id="uc-email" placeholder="Adresse email (identifiant)" required>
@@ -205,7 +220,6 @@
         <tbody id="admin-users-body"></tbody>
       </table>
     </div>
-  </div>
 
   <h2 class="admin-section-title" style="margin-top:30px">Fonds de page (en-tête / pied de page)</h2>
   <p style="color:var(--text-muted);font-size:12.5px;margin:0 0 12px">
@@ -233,6 +247,12 @@
     </div>
   </div>
 
+  <footer class="app-version" style="padding:18px 16px;font-size:12px;color:var(--text-muted);text-align:center">
+    <span class="av-version">Version —</span> · <span class="av-date"></span>
+    — © <span class="av-year">2026</span> Mounier SAS — Tous droits réservés
+  </footer>
+  </div><!-- /admin-dashboard -->
+
   <div id="um-back" class="um-back hidden">
     <div class="um-card">
       <h3>Modifier l'utilisateur</h3>
@@ -249,10 +269,6 @@
   </div>
 
   <script src="admin.js"></script>
-  <footer class="app-version" style="padding:18px 16px;font-size:12px;color:var(--text-muted);text-align:center">
-    <span class="av-version">Version —</span> · <span class="av-date"></span>
-    — © <span class="av-year">2026</span> Mounier SAS — Tous droits réservés
-  </footer>
   <script>
   (async () => {
     try {

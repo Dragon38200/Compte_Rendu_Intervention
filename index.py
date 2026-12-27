@@ -3620,6 +3620,80 @@ def admin_stats():
     })
 
 
+_blob_usage_cache = {"t": 0.0, "bytes": None, "count": None}
+
+
+def _blob_usage():
+    """Taille totale réelle des fichiers dans Vercel Blob (liste paginée, mise en cache 5 min)."""
+    import time
+    if not BLOB_TOKEN:
+        return None, None
+    if _blob_usage_cache["bytes"] is not None and time.time() - _blob_usage_cache["t"] < 300:
+        return _blob_usage_cache["bytes"], _blob_usage_cache["count"]
+    total, count, cursor = 0, 0, None
+    try:
+        for _ in range(50):                      # 50 000 fichiers maximum
+            params = {"limit": 1000}
+            if cursor:
+                params["cursor"] = cursor
+            r = requests.get("https://blob.vercel-storage.com", params=params,
+                             headers={"authorization": f"Bearer {BLOB_TOKEN}"}, timeout=15)
+            r.raise_for_status()
+            data = r.json()
+            for b in data.get("blobs", []):
+                total += int(b.get("size") or 0)
+                count += 1
+            if not data.get("hasMore"):
+                break
+            cursor = data.get("cursor")
+    except Exception as e:
+        print(f"Avertissement : lecture de l'usage Blob impossible ({e})")
+        return None, None
+    _blob_usage_cache.update(t=time.time(), bytes=total, count=count)
+    return total, count
+
+
+def _db_size_bytes():
+    try:
+        if IS_POSTGRES:
+            row = db_fetchone("SELECT pg_database_size(current_database()) AS n")
+            return int(row["n"]) if row else None
+        return os.path.getsize(SQLITE_PATH)
+    except Exception as e:
+        print(f"Avertissement : taille de la base inconnue ({e})")
+        return None
+
+
+def _quota_bytes(*names, default_mb=None):
+    for n in names:
+        v = os.environ.get(n)
+        if v:
+            try:
+                return int(float(v) * 1024 * 1024), "env"
+            except ValueError:
+                pass
+    return (int(default_mb * 1024 * 1024), "defaut") if default_mb else (None, None)
+
+
+@app.get("/api/admin/storage")
+@admin_required
+def admin_storage():
+    """Occupation du stockage : fichiers (Vercel Blob) et base de données, avec % du quota."""
+    rap = db_fetchone("SELECT COUNT(*) AS n, COALESCE(SUM(taille_octets), 0) AS t FROM rapports") or {}
+    brou = db_fetchone("SELECT COUNT(*) AS n, COALESCE(SUM(taille), 0) AS t FROM rapports_brouillons") or {}
+    blob_bytes, blob_count = _blob_usage()
+    db_bytes = _db_size_bytes()
+    blob_quota, blob_src = _quota_bytes("BLOB_QUOTA_MB", "STORAGE_QUOTA_MB", default_mb=1024)
+    db_quota, db_src = _quota_bytes("DB_QUOTA_MB", default_mb=512)
+    return jsonify({
+        "blob": {"bytes": blob_bytes, "files": blob_count, "quota": blob_quota, "quota_source": blob_src,
+                 "measured": blob_bytes is not None},
+        "db": {"bytes": db_bytes, "quota": db_quota, "quota_source": db_src},
+        "details": {"rapports": {"count": int(rap.get("n") or 0), "bytes": int(rap.get("t") or 0)},
+                    "brouillons": {"count": int(brou.get("n") or 0), "bytes": int(brou.get("t") or 0)}},
+    })
+
+
 @app.get("/api/admin/users")
 @admin_required
 def admin_list_users():
