@@ -838,3 +838,14 @@ label.checkbox-inline input[type="checkbox"] {
 .logo-name { font-size: 12.5px; font-weight: 600; word-break: break-word; }
 .logo-acts { display: flex; flex-wrap: wrap; gap: 4px; }
 .logo-acts .btn { padding: 4px 7px; font-size: 11px; }
+
+/* Barre du haut : les boutons passent à la ligne sur tablette / téléphone */
+@media (max-width: 1100px) {
+  .topbar { flex-wrap: wrap; row-gap: 8px; padding: 10px 14px; }
+  .topbar-right { flex: 1 1 100%; flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
+  .topbar-right .user-email { margin-left: auto; }
+}
+@media (max-width: 520px) {
+  .topbar-right .btn-sm { padding: 6px 9px; font-size: 12px; }
+  .topbar-right .user-email { flex: 1 1 100%; order: 10; margin-left: 0; font-size: 11px; }
+}
