@@ -1416,7 +1416,7 @@ document.getElementById("btnEmailSend").addEventListener("click", async () => {
 
     fd.append("email_to", emailTo);
     fd.append("email_to_more", emailToMore);
-    fd.append("email_format", "docx");   // toujours la version Word
+    fd.append("email_format", document.getElementById("emailFormat").value);
 
     const resp = await fetch("/api/send-report-email", { method: "POST", credentials: "same-origin", body: fd });
     const data = await resp.json().catch(() => ({}));
@@ -2622,4 +2622,11 @@ document.getElementById("btnNewDraft").addEventListener("click", async () => {
   draftSetIndicator("", "");
   closeAllModals();
   setStatus("Nouveau rapport vierge. Le précédent reste dans « Mes brouillons ».", "success");
+});
+
+
+document.getElementById("emailFormat").addEventListener("change", (e) => {
+  document.getElementById("emailFormatHint").textContent = e.target.value === "pdf"
+    ? "Version optimisée pour l'export : mise en page simplifiée, ce n'est pas la version finale. Pour le document de référence, envoyez le Word."
+    : "Le Word est identique à « Générer le rapport », généré automatiquement puis joint à l'e-mail.";
 });

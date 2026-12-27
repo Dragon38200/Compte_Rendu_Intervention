@@ -829,3 +829,4 @@ label.checkbox-inline input[type="checkbox"] {
 .rapports-table .rt-none { color: var(--text-muted); }
 .rapports-table .rapport-actions { white-space: nowrap; }
 .rapports-table td.modal-empty { text-align: center; padding: 18px; }
+.btn small { font-weight: 400; opacity: .8; font-size: 10.5px; }

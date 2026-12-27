@@ -289,7 +289,7 @@
         <div class="bottom-actions">
           <button type="button" class="btn btn-danger-ghost" id="btnReset">Réinitialiser</button>
           <button type="button" class="btn btn-ghost" id="btnSignatures">✍ Signatures</button>
-          <button type="button" class="btn btn-ghost" id="btnGeneratePdf">📑 Export PDF</button>
+          <button type="button" class="btn btn-ghost" id="btnGeneratePdf">📑 Export PDF <small>(Version optimisée pour l'export)</small></button>
           <button type="button" class="btn btn-ghost" id="btnEmailReport">✉️ Envoyer par email</button>
           <button type="button" class="btn btn-accent" id="btnGenerate">📄 Générer le rapport (.docx)</button>
         </div>
@@ -374,7 +374,7 @@
           <button type="button" class="btn btn-ghost" id="dmOpenList">📂 Mes demandes</button>
           <button type="button" class="btn btn-accent" id="dmSave">💾 Enregistrer</button>
           <button type="button" class="btn btn-ghost" id="dmXlsx">📊 Export Excel (liste)</button>
-          <button type="button" class="btn btn-ghost" data-proxy="btnGeneratePdf">📑 Export PDF</button>
+          <button type="button" class="btn btn-ghost" data-proxy="btnGeneratePdf">📑 Export PDF <small>(Version optimisée pour l'export)</small></button>
           <button type="button" class="btn btn-ghost" data-proxy="btnEmailReport">✉️ Envoyer par email</button>
           <button type="button" class="btn btn-ghost" data-proxy="btnGenerate">📄 Générer (.docx)</button>
         </div>
@@ -411,7 +411,7 @@
           <button type="button" class="btn btn-ghost" id="plNew">🆕 Nouveau</button>
           <button type="button" class="btn btn-ghost" id="plOpenList">📂 Mes plannings</button>
           <button type="button" class="btn btn-accent" id="plSave">💾 Enregistrer</button>
-          <button type="button" class="btn btn-ghost" data-proxy="btnGeneratePdf">📑 Export PDF</button>
+          <button type="button" class="btn btn-ghost" data-proxy="btnGeneratePdf">📑 Export PDF <small>(Version optimisée pour l'export)</small></button>
           <button type="button" class="btn btn-ghost" data-proxy="btnEmailReport">✉️ Envoyer par email</button>
           <button type="button" class="btn btn-accent" data-proxy="btnGenerate">📄 Générer (.docx)</button>
         </div>
@@ -600,9 +600,16 @@
       <label>AUTRE(S) DESTINATAIRE(S) <span style="font-weight:400;text-transform:none">(facultatif — séparés par « ; » ou « , »)</span></label>
       <input type="text" id="emailToMore" placeholder="collegue@exemple.fr ; autre@exemple.fr">
     </div>
-    <p class="hint" style="font-size:12px;color:var(--text-muted);margin:0 0 10px">
-      Le rapport est généré automatiquement au format Word (.docx), identique à « Générer le rapport », puis joint à l'e-mail.
-    </p>
+    <div class="field">
+      <label>FORMAT</label>
+      <select id="emailFormat">
+        <option value="docx">Word (.docx) — version finale</option>
+        <option value="pdf">PDF — Version optimisée pour l'export</option>
+      </select>
+      <div class="hint" id="emailFormatHint" style="font-size:12px;color:var(--text-muted);margin-top:6px">
+        Le Word est identique à « Générer le rapport », généré automatiquement puis joint à l'e-mail.
+      </div>
+    </div>
     <div id="emailError" class="auth-error hidden"></div>
     <button type="button" class="btn btn-accent btn-block" id="btnEmailSend">Envoyer</button>
   </div>
