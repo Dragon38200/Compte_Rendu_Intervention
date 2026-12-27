@@ -792,3 +792,9 @@ label.checkbox-inline input[type="checkbox"] {
 .app-version-app { padding: 18px 16px 22px; }
 .app-version-app .av-sep { opacity: .6; }
 @media (max-width: 720px) { .app-version-app .av-line, .app-version-app .av-sep { display: block; } .app-version-app .av-sep { display: none; } }
+
+/* Recherche d'adresse */
+#modalAddress .hint, #modalAddress a.hint { font-size: 12px; color: var(--text-muted); }
+#modalAddress .modal-list { max-height: 45vh; overflow-y: auto; }
+#modalAddress .modal-list-item { cursor: pointer; padding: 10px 12px; }
+#modalAddress a.hint { color: var(--accent, #38BDF8); text-decoration: underline; }

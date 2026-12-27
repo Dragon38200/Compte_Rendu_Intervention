@@ -2233,6 +2233,59 @@ document.getElementById("modalBackdrop").addEventListener("click", () => {
 /* ===================================================================== */
 /*  Carte (adresse client)                                               */
 /* ===================================================================== */
+/* Recherche d'adresse (loupe) */
+document.getElementById("btnSearchAdresse").addEventListener("click", () => {
+  const q = document.getElementById("fAdresse").value.trim();
+  document.getElementById("addrQuery").value = q;
+  document.getElementById("addrResults").innerHTML = "";
+  document.getElementById("addrStatus").textContent = "";
+  document.getElementById("addrGoogle").style.display = "none";
+  openModal("modalAddress");
+  setTimeout(() => document.getElementById("addrQuery").focus(), 50);
+  if (q.length >= 3) document.getElementById("formAddressSearch").requestSubmit();
+});
+document.getElementById("formAddressSearch").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const q = document.getElementById("addrQuery").value.trim();
+  const status = document.getElementById("addrStatus");
+  const list = document.getElementById("addrResults");
+  const go = document.getElementById("btnAddrGo");
+  const google = document.getElementById("addrGoogle");
+  google.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
+  google.style.display = "inline-block";
+  list.innerHTML = "";
+  status.textContent = "Recherche en cours…";
+  go.disabled = true;
+  try {
+    const r = await api("/api/search-address?q=" + encodeURIComponent(q));
+    if (!r.results.length) {
+      status.textContent = "Aucune adresse trouvée. Précisez la recherche (numéro, rue, ville) ou essayez Google Maps ci-dessous.";
+    } else {
+      status.textContent = "Cliquez sur l'adresse à utiliser :";
+      r.results.forEach((it) => {
+        const div = document.createElement("div");
+        div.className = "modal-list-item";
+        const strong = document.createElement("strong");
+        strong.textContent = it.adresse;
+        const small = document.createElement("div");
+        small.className = "hint";
+        small.textContent = it.detail;
+        div.append(strong, small);
+        div.addEventListener("click", () => {
+          const f = document.getElementById("fAdresse");
+          f.value = it.adresse;
+          f.dispatchEvent(new Event("input", { bubbles: true }));
+          closeAllModals();
+        });
+        list.appendChild(div);
+      });
+    }
+  } catch (e) {
+    status.textContent = e.message || "Recherche impossible.";
+  }
+  go.disabled = false;
+});
+
 /* Adresse = position actuelle du smartphone (GPS) */
 document.getElementById("btnLocateAdresse").addEventListener("click", () => {
   const btn = document.getElementById("btnLocateAdresse");

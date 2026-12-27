@@ -159,6 +159,7 @@
           <label>ADRESSE CLIENT</label>
           <div class="field-with-btn">
             <input type="text" id="fAdresse" placeholder="Adresse du client...">
+            <button type="button" class="btn-icon" id="btnSearchAdresse" title="Rechercher une adresse">🔍</button>
             <button type="button" class="btn-icon" id="btnLocateAdresse" title="Utiliser ma position actuelle">📍</button>
             <button type="button" class="btn-icon" id="btnMapAdresse" title="Voir l'adresse sur la carte">🗺️</button>
           </div>
@@ -426,6 +427,20 @@
 <!-- ======================= MODALES ======================= -->
 
 <div id="modalBackdrop" class="modal-backdrop hidden"></div>
+
+<!-- Recherche d'adresse -->
+<div id="modalAddress" class="modal hidden">
+  <div class="modal-header"><h3>Rechercher une adresse</h3><button class="modal-close" data-close>✕</button></div>
+  <div class="modal-body">
+    <form id="formAddressSearch" class="field-with-btn" autocomplete="off">
+      <input type="text" id="addrQuery" placeholder="ex. : 27 avenue de la gare, Lyon" required minlength="3">
+      <button type="submit" class="btn btn-primary btn-sm" id="btnAddrGo">Rechercher</button>
+    </form>
+    <div id="addrStatus" class="hint" style="margin:10px 0"></div>
+    <div class="modal-list" id="addrResults"></div>
+    <a id="addrGoogle" class="hint" href="#" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px">Ouvrir cette recherche dans Google Maps ↗</a>
+  </div>
+</div>
 
 <!-- Bibliothèque clients -->
 <div id="modalClients" class="modal hidden">

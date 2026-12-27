@@ -3051,6 +3051,36 @@ def upload_draft_photo():
     return jsonify({"url": url, "taille": len(data)}), 201
 
 
+@app.get("/api/search-address")
+@login_required
+def search_address():
+    """Recherche d'adresse par texte libre (OpenStreetMap / Nominatim) → liste de propositions."""
+    q = (request.args.get("q") or "").strip()
+    if len(q) < 3:
+        return jsonify({"error": "Saisissez au moins 3 caractères."}), 400
+    try:
+        resp = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": q[:200], "format": "jsonv2", "addressdetails": 1, "limit": 6,
+                    "accept-language": "fr", "countrycodes": "fr,be,ch,lu,mc,it,es,de"},
+            headers={"User-Agent": OSM_USER_AGENT},
+            timeout=8,
+        )
+        resp.raise_for_status()
+        results = []
+        for item in resp.json():
+            ad = item.get("address") or {}
+            rue = " ".join(x for x in (ad.get("house_number"), ad.get("road") or ad.get("pedestrian")) if x)
+            ville = ad.get("city") or ad.get("town") or ad.get("village") or ad.get("municipality") or ""
+            cp_ville = " ".join(x for x in (ad.get("postcode"), ville) if x)
+            adresse = ", ".join(x for x in (rue, cp_ville) if x) or item.get("display_name", "")
+            if adresse:
+                results.append({"adresse": adresse, "detail": item.get("display_name", "")})
+        return jsonify({"results": results})
+    except Exception as e:
+        return jsonify({"error": f"Service de recherche indisponible ({e.__class__.__name__})."}), 502
+
+
 @app.get("/api/reverse-geocode")
 @login_required
 def reverse_geocode():
