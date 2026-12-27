@@ -2997,6 +2997,18 @@ def upload_logo():
     return jsonify({"id": logo_id, "nom": nom, "url": url}), 201
 
 
+@app.patch("/api/logos/<int:logo_id>")
+@login_required
+def rename_logo(logo_id):
+    nom = ((request.get_json(force=True, silent=True) or {}).get("nom") or "").strip()[:120]
+    if not nom:
+        return jsonify({"error": "Nom requis."}), 400
+    if not db_fetchone("SELECT id FROM logos WHERE id = %s", (logo_id,)):
+        return jsonify({"error": "Logo introuvable."}), 404
+    db_execute("UPDATE logos SET nom = %s WHERE id = %s", (nom, logo_id))
+    return jsonify({"ok": True})
+
+
 @app.delete("/api/logos/<int:logo_id>")
 @login_required
 def delete_logo(logo_id):

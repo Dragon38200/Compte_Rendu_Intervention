@@ -94,6 +94,8 @@
     </div>
     <div class="topbar-right">
       <a href="/admin.html" class="btn btn-ghost btn-sm hidden" id="btnAdminLink" title="Gestion des utilisateurs">👥 Utilisateurs</a>
+      <button type="button" class="btn btn-ghost btn-sm" id="btnLibClients" title="Gérer la bibliothèque de clients">📁 Clients</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="btnLibLogos" title="Gérer la bibliothèque de logos clients">🖼️ Logos</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btnDrafts" title="Rapports commencés, non générés">📝 Mes brouillons</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btnMesRapports">📂 Tous les rapports</button>
       <span id="draftIndicator" class="draft-indicator" title="Votre rapport en cours est enregistré automatiquement"></span>
@@ -452,6 +454,22 @@
     <div id="addrStatus" class="hint" style="margin:10px 0"></div>
     <div class="modal-list" id="addrResults"></div>
     <a id="addrGoogle" class="hint" href="#" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px">Ouvrir cette recherche dans Google Maps ↗</a>
+  </div>
+</div>
+
+<!-- Bibliothèque de logos clients -->
+<div id="modalLogos" class="modal hidden">
+  <div class="modal-header"><h3>Bibliothèque de logos clients</h3><button class="modal-close" data-close>✕</button></div>
+  <div class="modal-body">
+    <form id="formLogoAdd" class="field-with-btn" autocomplete="off" style="margin-bottom:12px">
+      <input type="text" id="lgNom" placeholder="Nom du logo (ex. : ARCELOR)" required>
+      <label class="btn btn-ghost btn-sm" style="cursor:pointer;white-space:nowrap" id="lgFileLabel">Choisir l'image…
+        <input type="file" id="lgFile" accept="image/*" hidden>
+      </label>
+      <button type="submit" class="btn btn-primary btn-sm">Ajouter</button>
+    </form>
+    <div id="lgStatus" class="hint" style="margin-bottom:8px"></div>
+    <div id="logosGrid" class="logos-grid"></div>
   </div>
 </div>
 

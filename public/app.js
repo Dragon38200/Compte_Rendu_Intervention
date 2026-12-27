@@ -2635,3 +2635,73 @@ document.getElementById("emailFormat").addEventListener("change", (e) => {
     ? "Version optimisée pour l'export : mise en page simplifiée, ce n'est pas la version finale. Pour le document de référence, envoyez le Word."
     : "Le Word est identique à « Générer le rapport », généré automatiquement puis joint à l'e-mail.";
 });
+
+
+/* ===================================================================== */
+/*  Accès rapides aux bibliothèques (barre du haut)                       */
+/* ===================================================================== */
+document.getElementById("btnLibClients").addEventListener("click", () => document.getElementById("btnClientLibrary").click());
+
+async function renderLogosModal() {
+  const grid = document.getElementById("logosGrid");
+  try { await loadLogos(); } catch (e) { grid.textContent = e.message; return; }
+  grid.innerHTML = "";
+  if (!state.logos.length) { grid.textContent = "Aucun logo pour l'instant. Ajoutez-en un avec le formulaire ci-dessus."; return; }
+  state.logos.forEach((l) => {
+    const card = document.createElement("div");
+    card.className = "logo-card";
+    const img = document.createElement("img"); img.src = l.url; img.alt = l.nom; img.loading = "lazy";
+    const name = document.createElement("div"); name.className = "logo-name"; name.textContent = l.nom;
+    const acts = document.createElement("div"); acts.className = "logo-acts";
+    const mk = (label, fn, cls = "btn-ghost") => {
+      const b = document.createElement("button"); b.type = "button"; b.className = `btn ${cls} btn-sm`; b.textContent = label;
+      b.addEventListener("click", async () => { b.disabled = true; try { await fn(); } catch (e) { alert(e.message); } b.disabled = false; });
+      return b;
+    };
+    acts.append(
+      mk("Utiliser", async () => { await setLogoClientFromLibrary(l); closeAllModals(); setStatus(`Logo « ${l.nom} » appliqué au rapport.`, "success"); }, "btn-primary"),
+      mk("Renommer", async () => {
+        const nom = prompt("Nouveau nom du logo :", l.nom);
+        if (!nom || !nom.trim() || nom.trim() === l.nom) return;
+        await api(`/api/logos/${l.id}`, { method: "PATCH", body: JSON.stringify({ nom: nom.trim() }) });
+        await renderLogosModal();
+      }),
+      mk("Supprimer", async () => {
+        if (!(await confirmDialog("Supprimer ce logo ?", `« ${l.nom} » sera retiré de la bibliothèque pour tout le monde.`))) return;
+        await api(`/api/logos/${l.id}`, { method: "DELETE" });
+        await renderLogosModal();
+      }, "btn-danger-ghost"),
+    );
+    card.append(img, name, acts);
+    grid.appendChild(card);
+  });
+}
+document.getElementById("btnLibLogos").addEventListener("click", () => {
+  document.getElementById("lgStatus").textContent = "";
+  openModal("modalLogos");
+  renderLogosModal();
+});
+document.getElementById("lgFile").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  document.getElementById("lgFileLabel").firstChild.textContent = f ? f.name.slice(0, 28) + " " : "Choisir l'image… ";
+  const nom = document.getElementById("lgNom");
+  if (f && !nom.value.trim()) nom.value = f.name.replace(/\.[^.]+$/, "");
+});
+document.getElementById("formLogoAdd").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const status = document.getElementById("lgStatus");
+  const file = document.getElementById("lgFile").files[0];
+  if (!file) { status.textContent = "Choisissez d'abord une image."; return; }
+  status.textContent = "Envoi…";
+  try {
+    const small = await compressImageFile(file, { maxDim: 800, quality: 0.85 });
+    const fd = new FormData();
+    fd.append("nom", document.getElementById("lgNom").value.trim());
+    fd.append("fichier", small, file.name);
+    await api("/api/logos", { method: "POST", body: fd });
+    ev.target.reset();
+    document.getElementById("lgFileLabel").firstChild.textContent = "Choisir l'image… ";
+    status.textContent = "Logo ajouté.";
+    await renderLogosModal();
+  } catch (e) { status.textContent = e.message || "Échec de l'ajout."; }
+});
