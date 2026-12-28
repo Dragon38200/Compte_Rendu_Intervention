@@ -8,6 +8,8 @@ const state = {
   template: "intervention", // "intervention" | "verif_armoire" | "prep_intervention" | "crealis" | "verif_armoire_crealis"
   clients: [],        // [{id, nom, sites:[{id, site, adresse, contact}]}]
   techniciens: [],     // [{id, nom}]
+  chargesAffaire: [],  // [{id, nom, email}]
+  editingCaId: null,
   logos: [],           // [{id, nom, url}]
   gallery: [],         // [{type:'photo', file, previewUrl, caption, scale} | {type:'text', text}]
   logoClient: { file: null, url: null, name: "" },
@@ -167,7 +169,7 @@ async function initApp() {
   buildEmojiBars();
   buildItemsTableEmptyRow();
   wireStaticButtons();
-  await Promise.all([loadClients(), loadTechniciens(), loadLogos()]);
+  await Promise.all([loadClients(), loadTechniciens(), loadChargesAffaire(), loadLogos()]);
   document.getElementById("fFolder").addEventListener("input", updateDefaultFilename);
   document.getElementById("fClient").addEventListener("change", onClientFieldChanged);
   document.getElementById("fSite").addEventListener("change", onSiteFieldChanged);
@@ -728,6 +730,84 @@ document.getElementById("btnClientDelete").addEventListener("click", async () =>
 });
 
 /* ===================================================================== */
+/*  Chargés d'affaire (facultatif) : liste déroulante + e-mail           */
+/* ===================================================================== */
+async function loadChargesAffaire() {
+  state.chargesAffaire = await api("/api/charges-affaire");
+  const sel = document.getElementById("fChargeAffaire");
+  const current = sel.value;
+  sel.innerHTML = '<option value="">— Aucun —</option>';
+  state.chargesAffaire.forEach(c => {
+    const opt = document.createElement("option");
+    opt.value = c.nom; opt.textContent = c.nom;
+    sel.appendChild(opt);
+  });
+  // Valeur reprise d'un brouillon mais absente de la liste : on la garde quand même.
+  if (current && !state.chargesAffaire.some(c => c.nom === current)) {
+    const opt = document.createElement("option"); opt.value = current; opt.textContent = current; sel.appendChild(opt);
+  }
+  sel.value = current;
+}
+function chargeAffaireEmail() {
+  const nom = document.getElementById("fChargeAffaire").value;
+  const c = state.chargesAffaire.find(x => x.nom === nom);
+  return (c && c.email) || "";
+}
+function renderCaList() {
+  const list = document.getElementById("caList");
+  list.innerHTML = "";
+  state.chargesAffaire.forEach(c => {
+    const row = document.createElement("div");
+    row.className = "modal-list-item";
+    row.textContent = c.nom + (c.email ? " — " + c.email : "");
+    row.addEventListener("click", () => {
+      list.querySelectorAll(".modal-list-item").forEach(el => el.classList.remove("selected"));
+      row.classList.add("selected");
+      state.editingCaId = c.id;
+      document.getElementById("caNom").value = c.nom;
+      document.getElementById("caEmail").value = c.email || "";
+    });
+    list.appendChild(row);
+  });
+}
+function caFormNew() {
+  state.editingCaId = null;
+  document.getElementById("formCaEdit").reset();
+}
+document.getElementById("btnCaLibrary").addEventListener("click", () => { renderCaList(); caFormNew(); openModal("modalCa"); });
+document.getElementById("btnCaNew").addEventListener("click", caFormNew);
+document.getElementById("formCaEdit").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const nom = document.getElementById("caNom").value.trim();
+  const email = document.getElementById("caEmail").value.trim();
+  if (!nom) return;
+  try {
+    const body = JSON.stringify({ nom, email });
+    if (state.editingCaId) await api(`/api/charges-affaire/${state.editingCaId}`, { method: "PUT", body });
+    else await api("/api/charges-affaire", { method: "POST", body });
+    await loadChargesAffaire();
+    renderCaList(); caFormNew();
+    setStatus("Liste des chargés d'affaire mise à jour", "success");
+  } catch (err) { alert(err.message || "Erreur lors de l'enregistrement."); }
+});
+document.getElementById("btnCaDelete").addEventListener("click", async () => {
+  if (!state.editingCaId) return;
+  const ok = await confirmDialog("Supprimer ce chargé d'affaire ?", "Cette action est irréversible.");
+  if (!ok) return;
+  await api(`/api/charges-affaire/${state.editingCaId}`, { method: "DELETE" });
+  await loadChargesAffaire();
+  renderCaList(); caFormNew();
+});
+document.getElementById("btnCaUse").addEventListener("click", () => {
+  const nom = document.getElementById("caNom").value.trim();
+  if (!nom || !state.chargesAffaire.some(c => c.nom === nom)) { alert("Sélectionnez d'abord un chargé d'affaire dans la liste de gauche."); return; }
+  const sel = document.getElementById("fChargeAffaire");
+  sel.value = nom;
+  sel.dispatchEvent(new Event("change", { bubbles: true }));
+  closeAllModals();
+});
+
+/* ===================================================================== */
 /*  Bibliothèque techniciens                                             */
 /* ===================================================================== */
 async function loadTechniciens() {
@@ -1272,6 +1352,7 @@ async function buildGenerateFormData() {
     folder: document.getElementById("fFolder").value.trim(),
     date: document.getElementById("fDate").value.trim(),
     technicien: document.getElementById("fTechnicien").value.trim(),
+    charge_affaire: document.getElementById("fChargeAffaire").value.trim(),
     client: document.getElementById("fClient").value.trim(),
     site: document.getElementById("fSite").value.trim(),
     adresse: document.getElementById("fAdresse").value.trim(),
@@ -1382,6 +1463,12 @@ document.getElementById("btnEmailReport").addEventListener("click", () => {
   if (!emailToInput.value) {
     emailToInput.value = state.user?.email || "";
   }
+  // Chargé d'affaire (facultatif) : son adresse est préchargée dans « autres destinataires ».
+  const caMail = chargeAffaireEmail();
+  const more = document.getElementById("emailToMore");
+  if (caMail && !more.value.toLowerCase().includes(caMail.toLowerCase())) {
+    more.value = (more.value.trim() ? more.value.trim() + "; " : "") + caMail;
+  }
   openModal("modalEmail");
 });
 
@@ -1456,7 +1543,7 @@ document.getElementById("btnReset").addEventListener("click", async () => {
 
 // Remet le formulaire du rapport à zéro (sans toucher aux brouillons enregistrés).
 function resetReportForm() {
-  ["fFolder", "fTechnicien", "fClient", "fSite", "fAdresse", "fContact", "fEquipement", "fSerie", "fObservations"]
+  ["fFolder", "fTechnicien", "fChargeAffaire", "fClient", "fSite", "fAdresse", "fContact", "fEquipement", "fSerie", "fObservations"]
     .forEach(id => { document.getElementById(id).value = ""; });
   document.getElementById("fIncludeMap").checked = false;
   state.template = (state.allowedTemplates && state.allowedTemplates[0]) || "intervention";
@@ -1646,7 +1733,7 @@ function getDemandePayload() {
 /* ---- Brouillon du rapport en cours : sauvegardé sur le serveur ---- */
 // Le rapport d'un technicien est enregistré automatiquement (champs, tableau, contrôle d'armoire, photos,
 // signatures, logo) : il le retrouve tel quel plusieurs heures plus tard, même depuis un autre appareil.
-const DRAFT_TEXT_FIELDS = ["fFolder", "fTechnicien", "fClient", "fSite", "fAdresse", "fContact", "fEquipement", "fSerie", "fObservations"];
+const DRAFT_TEXT_FIELDS = ["fFolder", "fTechnicien", "fChargeAffaire", "fClient", "fSite", "fAdresse", "fContact", "fEquipement", "fSerie", "fObservations"];
 const DRAFT_FIELDS = [...DRAFT_TEXT_FIELDS, "fDate", "fFilename"];
 let draftLastJson = "", draftBusy = false, draftTimerStarted = false, draftId = null;
 
@@ -1760,6 +1847,12 @@ async function refreshDraftCount() {
 
 function applyDraft(d) {
   const f = d.fields || {};
+  if (f.fChargeAffaire) {   // valeur absente de la liste : on l'ajoute pour ne pas la perdre
+    const sel = document.getElementById("fChargeAffaire");
+    if (![...sel.options].some(o => o.value === f.fChargeAffaire)) {
+      const o = document.createElement("option"); o.value = o.textContent = f.fChargeAffaire; sel.appendChild(o);
+    }
+  }
   DRAFT_FIELDS.forEach(id => { if (f[id] !== undefined) document.getElementById(id).value = f[id]; });
   document.getElementById("fIncludeMap").checked = !!d.include_map;
   const allowed = state.allowedTemplates || ["intervention"];

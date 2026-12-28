@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS techniciens (
     user_id INTEGER NOT NULL,
     nom TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS charges_affaire (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    nom TEXT NOT NULL,
+    email TEXT
+);
 CREATE TABLE IF NOT EXISTS logos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -197,6 +203,14 @@ _POSTGRES_SCHEMA_STATEMENTS = [
         id SERIAL PRIMARY KEY,
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         nom TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS charges_affaire (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        nom TEXT NOT NULL,
+        email TEXT
     );
     """,
     """
@@ -2082,7 +2096,7 @@ def build_report_docx(payload, photos, logo_bytes=None):
         elif payload.get("template") == "planning_smati":
             _render_planning_docx(doc, payload.get("planning") or {})
         else:
-            tbl = doc.add_table(rows=9, cols=2)
+            tbl = doc.add_table(rows=9 + (1 if (payload.get("charge_affaire") or "").strip() else 0), cols=2)
             tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
             tbl.style = 'Table Grid'
 
@@ -2090,6 +2104,7 @@ def build_report_docx(payload, photos, logo_bytes=None):
                 ("N° Dossier :", payload.get("folder", "")),
                 ("Date :", payload.get("date", "")),
                 ("Technicien :", payload.get("technicien", "")),
+                *((("Chargé d'affaire :", payload.get("charge_affaire", "").strip()),) if (payload.get("charge_affaire") or "").strip() else ()),
                 ("Client :", payload.get("client", "")),
                 ("Site :", payload.get("site", "")),
                 ("Adresse Client :", payload.get("adresse", "")),
@@ -2486,6 +2501,7 @@ def build_report_pdf(payload, photos, logo_bytes=None):
             ("N° Dossier :", payload.get("folder", "")),
             ("Date :", payload.get("date", "")),
             ("Technicien :", payload.get("technicien", "")),
+            *((("Chargé d'affaire :", payload.get("charge_affaire", "").strip()),) if (payload.get("charge_affaire") or "").strip() else ()),
             ("Client :", payload.get("client", "")),
             ("Site :", payload.get("site", "")),
             ("Adresse Client :", payload.get("adresse", "")),
@@ -2965,6 +2981,55 @@ def delete_technicien(tech_id):
     if not owner:
         return jsonify({"error": "Technicien introuvable."}), 404
     db_execute("DELETE FROM techniciens WHERE id = %s", (tech_id,))
+    return jsonify({"ok": True})
+
+
+def _clean_ca(data):
+    nom = (data.get("nom") or "").strip()
+    email = (data.get("email") or "").strip()
+    if not nom:
+        return None, None, "Le nom du chargé d'affaire est obligatoire."
+    if email and not re.match(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$", email):
+        return None, None, "L'adresse e-mail du chargé d'affaire n'est pas valide."
+    return nom, email, None
+
+
+@app.get("/api/charges-affaire")
+@login_required
+def list_charges_affaire():
+    # Bibliothèque partagée entre tous les comptes (comme les techniciens).
+    return jsonify(db_fetchall("SELECT id, nom, email FROM charges_affaire ORDER BY nom"))
+
+
+@app.post("/api/charges-affaire")
+@login_required
+def create_charge_affaire():
+    nom, email, err = _clean_ca(request.get_json(force=True, silent=True) or {})
+    if err:
+        return jsonify({"error": err}), 400
+    ca_id = db_insert_returning_id(
+        "INSERT INTO charges_affaire (user_id, nom, email) VALUES (%s, %s, %s)", (g.user_id, nom, email))
+    return jsonify({"id": ca_id, "nom": nom, "email": email}), 201
+
+
+@app.put("/api/charges-affaire/<int:ca_id>")
+@login_required
+def update_charge_affaire(ca_id):
+    if not db_fetchone("SELECT id FROM charges_affaire WHERE id = %s", (ca_id,)):
+        return jsonify({"error": "Chargé d'affaire introuvable."}), 404
+    nom, email, err = _clean_ca(request.get_json(force=True, silent=True) or {})
+    if err:
+        return jsonify({"error": err}), 400
+    db_execute("UPDATE charges_affaire SET nom = %s, email = %s WHERE id = %s", (nom, email, ca_id))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/charges-affaire/<int:ca_id>")
+@login_required
+def delete_charge_affaire(ca_id):
+    if not db_fetchone("SELECT id FROM charges_affaire WHERE id = %s", (ca_id,)):
+        return jsonify({"error": "Chargé d'affaire introuvable."}), 404
+    db_execute("DELETE FROM charges_affaire WHERE id = %s", (ca_id,))
     return jsonify({"ok": True})
 
 

@@ -135,6 +135,17 @@
 
       <div class="grid-2">
         <div class="field">
+          <label>CHARGÉ D'AFFAIRE <span class="muted-count">(facultatif)</span></label>
+          <div class="field-with-btn">
+            <select id="fChargeAffaire"><option value="">— Aucun —</option></select>
+            <button type="button" class="btn-icon" id="btnCaLibrary" title="Gérer les chargés d'affaire">📁</button>
+          </div>
+        </div>
+        <div class="field"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
           <label>TECHNICIEN</label>
           <div class="field-with-btn">
             <input type="text" id="fTechnicien" list="dlTechniciens" placeholder="Nom du technicien">
@@ -513,6 +524,27 @@
           <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
           <button type="button" class="btn btn-danger-ghost btn-sm" id="btnTechDelete">Supprimer</button>
           <button type="button" class="btn btn-accent btn-sm" id="btnTechUse">Utiliser ce technicien</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div id="modalCa" class="modal hidden">
+  <div class="modal-header"><h3>Chargés d'affaire</h3><button class="modal-close" data-close>✕</button></div>
+  <div class="modal-body">
+    <div class="modal-split">
+      <div class="modal-list" id="caList"></div>
+      <form id="formCaEdit" class="modal-form">
+        <label>NOM</label>
+        <input type="text" id="caNom" required>
+        <label>ADRESSE E-MAIL</label>
+        <input type="email" id="caEmail" placeholder="prenom.nom@exemple.fr">
+        <div class="modal-form-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnCaNew">Nouveau</button>
+          <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+          <button type="button" class="btn btn-danger-ghost btn-sm" id="btnCaDelete">Supprimer</button>
+          <button type="button" class="btn btn-accent btn-sm" id="btnCaUse">Choisir ce chargé d'affaire</button>
         </div>
       </form>
     </div>
